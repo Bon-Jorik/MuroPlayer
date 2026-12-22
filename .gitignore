@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+publish/
+*.user
+*.suo
+*.tmp
+*.bak
+settings.json
+errors.log
+PROJECT/

@@ -1,0 +1,63 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using MuroPlayer.Audio;
+using MuroPlayer.Settings;
+
+namespace MuroPlayer;
+
+public partial class App : Application
+{
+    public static ImageSource AppIcon { get; } = CreateAppIcon();
+
+    private static ImageSource CreateAppIcon()
+    {
+        var bmp = new BitmapImage(new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute));
+        bmp.Freeze();
+        return bmp;
+    }
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        // Непойманная ошибка в интерфейсе логируется и не роняет программу посреди выступления.
+        DispatcherUnhandledException += (_, args) =>
+        {
+            AppLogger.Error("DispatcherUnhandledException", args.Exception);
+            AppDialog.Show(args.Exception.Message, "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
+            args.Handled = true;
+        };
+
+        try
+        {
+            var s = AppSettings.Current;
+            AudioEngine.Startup(s.BufferMs, s.UpdatePeriodMs, s.DeviceBufferMs);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException)
+        {
+            AppLogger.Error("Startup.DllLoad", ex);
+            AppDialog.Show(null,
+                "Не удалось загрузить библиотеки BASS (bass.dll, bass_fx.dll).\n" +
+                "Они должны лежать рядом с программой и быть 32-битными.\n\n" + ex.Message,
+                "Ошибка запуска", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+            return;
+        }
+        catch (AudioException ex)
+        {
+            AppLogger.Error("Startup.Audio", ex);
+            AppDialog.Show(null, ex.Message, "Ошибка запуска", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+            return;
+        }
+
+        new MainWindow().Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        AppSettings.Current.Save();
+        AudioEngine.Shutdown();
+        base.OnExit(e);
+    }
+}

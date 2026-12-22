@@ -1,0 +1,185 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using MuroPlayer.Audio;
+using MuroPlayer.Model;
+using MuroPlayer.Settings;
+
+namespace MuroPlayer;
+
+/// <summary>Устройства вывода, фейды и кроссфейд основного потока, настройки карты и клавиш, отчёт о звуковой системе.</summary>
+public partial class AudioSettingsWindow : Window
+{
+    private static readonly AudioDeviceInfo NoneDevice = new(0, "Не используется", false);
+    private bool _loading;
+
+    public AudioSettingsWindow()
+    {
+        InitializeComponent();
+        WindowChromeHelper.Apply(this, allowMinimize: true);
+
+        var s = AppSettings.Current;
+        FadeInBox.Text = s.MainFadeInMs.ToString();
+        FadeOutBox.Text = s.MainFadeOutMs.ToString();
+        CrossfadeCheck.IsChecked = s.Crossfade;
+        MainPreservePitchCheck.IsChecked = s.MainPreservePitch;
+        AddStreamFields(s);
+        LoadDevices();
+    }
+
+    private static AudioDeviceInfo Pick(IReadOnlyList<AudioDeviceInfo> devices, string savedName)
+    {
+        if (savedName == AppSettings.NoDevice) return NoneDevice;
+        return devices.FirstOrDefault(d => d.Index > 0 && d.Name == savedName)
+               ?? devices.FirstOrDefault(d => d.IsDefault)
+               ?? devices.FirstOrDefault(d => d.Index > 0)
+               ?? NoneDevice;
+    }
+
+    private void LoadDevices()
+    {
+        _loading = true;
+        var devices = new List<AudioDeviceInfo> { NoneDevice };
+        devices.AddRange(AudioEngine.GetOutputDevices());
+        var s = AppSettings.Current;
+
+        OutputCombo.ItemsSource = devices;
+        OutputCombo.SelectedItem = Pick(devices, s.OutputDevice);
+        DeviceCombo.ItemsSource = devices;
+        DeviceCombo.SelectedItem = Pick(devices, s.RehearsalDevice);
+
+        _loading = false;
+        UpdateInfo();
+    }
+
+    private void UpdateInfo()
+    {
+        var selected = OutputCombo.SelectedItem as AudioDeviceInfo;
+        InfoText.Text = AudioEngine.Describe(selected is { Index: > 0 } ? selected : null);
+    }
+
+    private void OutputCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (OutputCombo.SelectedItem is AudioDeviceInfo d)
+            AppSettings.Current.OutputDevice = d.Index == 0 ? AppSettings.NoDevice : d.Name;
+        UpdateInfo();
+    }
+
+    private void DeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (DeviceCombo.SelectedItem is AudioDeviceInfo d)
+            AppSettings.Current.RehearsalDevice = d.Index == 0 ? AppSettings.NoDevice : d.Name;
+    }
+
+    private void RefreshButton_Click(object sender, RoutedEventArgs e) => LoadDevices();
+
+    private static int ReadMs(TextBox box) =>
+        int.TryParse(box.Text.Trim(), out int v) ? Math.Clamp(v, 0, 10000) : 0;
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        var s = AppSettings.Current;
+        s.MainFadeInMs = ReadMs(FadeInBox);
+        s.MainFadeOutMs = ReadMs(FadeOutBox);
+        s.Crossfade = CrossfadeCheck.IsChecked == true;
+        s.MainPreservePitch = MainPreservePitchCheck.IsChecked == true;
+        (s.ExtraFadeInMs, s.ExtraFadeOutMs) = (ReadMs(_extraIn), ReadMs(_extraOut));
+        (s.LoopFadeInMs, s.LoopFadeOutMs) = (ReadMs(_loopIn), ReadMs(_loopOut));
+        (s.ExtraPreservePitch, s.LoopPreservePitch) = (_extraPitch.IsChecked == true, _loopPitch.IsChecked == true);
+        if (int.TryParse(_limit.Text.Trim(), out int limit)) s.MaxStreams = Math.Clamp(limit, 16, 32);
+        if (int.TryParse(_playedDim.Text.Trim(), out int dimSec)) s.PlayedDimSeconds = Math.Clamp(dimSec, 0, 3600);
+        s.PageHotkeys = HotkeyList.Normalize(_hotkeys.Text);
+        s.HeaderText = _headerText.Text.Trim();
+        bool On(int i) => _headerChecks[i].IsChecked == true;
+        (s.ShowTitle, s.ShowLogo, s.ShowTimer, s.ShowMeters, s.ShowSpectrum) = (On(0), On(1), On(2), On(3), On(4));
+        s.Save();
+    }
+
+    private readonly TextBox _extraIn = new(), _extraOut = new(), _loopIn = new(), _loopOut = new(), _limit = new();
+    private readonly TextBox _playedDim = new(), _hotkeys = new();
+    private readonly CheckBox _extraPitch = new() { Content = "сохранять тон" }, _loopPitch = new() { Content = "сохранять тон" };
+
+    private readonly TextBox _headerText = new();
+    private CheckBox[] _headerChecks = Array.Empty<CheckBox>();
+
+    private void AddStreamFields(AppSettings s)
+    {
+        var hintBrush = ColorUtil.FrozenBrush(Color.FromRgb(0x9A, 0xA5, 0xB1));
+
+        void Row(Panel panel, string title, params UIElement[] items)
+        {
+            var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            row.Children.Add(new TextBlock { Text = title, Width = 210, VerticalAlignment = VerticalAlignment.Center });
+            foreach (var item in items)
+            {
+                if (item is TextBox box && double.IsNaN(box.Width)) box.Width = 56;
+                ((FrameworkElement)item).Margin = new Thickness(0, 0, 8, 0);
+                row.Children.Add(item);
+            }
+            panel.Children.Add(row);
+        }
+
+        (_extraIn.Text, _extraOut.Text) = (s.ExtraFadeInMs.ToString(), s.ExtraFadeOutMs.ToString());
+        (_loopIn.Text, _loopOut.Text) = (s.LoopFadeInMs.ToString(), s.LoopFadeOutMs.ToString());
+        (_extraPitch.IsChecked, _loopPitch.IsChecked) = (s.ExtraPreservePitch, s.LoopPreservePitch);
+        _limit.Text = s.MaxStreams.ToString();
+        Row(StreamPanel, "Доп. поток: фейды вход/выход, мс", _extraIn, _extraOut, _extraPitch);
+        Row(StreamPanel, "Цикл: фейды вход/выход, мс", _loopIn, _loopOut, _loopPitch);
+        Row(StreamPanel, "Лимит одновременных звуков", _limit,
+            new TextBlock { Text = "(16–32)", Foreground = hintBrush, VerticalAlignment = VerticalAlignment.Center });
+
+        _headerText.Width = 160;
+        _headerText.Text = s.HeaderText;
+        var flags = new (string Title, bool On)[]
+        {
+            ("название", s.ShowTitle), ("надпись", s.ShowLogo), ("таймер", s.ShowTimer),
+            ("шкалы громкости", s.ShowMeters), ("анализатор", s.ShowSpectrum),
+        };
+        _headerChecks = flags.Select(f => new CheckBox { Content = f.Title, IsChecked = f.On }).ToArray();
+        Row(HeaderPanel, "Надпись по центру", _headerText);
+        Row(HeaderPanel, "Показывать вверху", _headerChecks);
+
+        void ColorRow(string title, string current, string fallback, Action<string> set)
+        {
+            var button = new Button { Width = 56, Height = 22 };
+            void Paint(string hex) => button.Background = ColorUtil.ParseBrushOr(hex, fallback);
+            Paint(current);
+            button.Click += (_, _) =>
+            {
+                if (ColorWindow.Ask(this, current) is not { } color) return;
+                current = color;
+                set(color);
+                Paint(color);
+            };
+            Row(MapPanel, title, button);
+        }
+
+        ColorRow("Фон карты", s.MapBackground, "#101318", c => s.MapBackground = c);
+        ColorRow("Сетка", s.GridColor, "#1A2028", c => s.GridColor = c);
+        ColorRow("Рамка основного потока", s.MainFrameColor, "#5FB36A", c => s.MainFrameColor = c);
+        ColorRow("Рамка дополнительного", s.ExtraFrameColor, "#4A90E2", c => s.ExtraFrameColor = c);
+        ColorRow("Рамка цикличного", s.LoopFrameColor, "#9B6BDF", c => s.LoopFrameColor = c);
+
+        var font = new Slider { Minimum = 9, Maximum = 28, Width = 200, Value = Math.Clamp(s.BlockFontSize, 9, 28), IsSnapToTickEnabled = true, TickFrequency = 1 };
+        font.ValueChanged += (_, _) => s.BlockFontSize = font.Value;
+        Row(MapPanel, "Размер подписей на блоках", font);
+
+        _playedDim.Text = s.PlayedDimSeconds.ToString();
+        Row(MapPanel, "Затемнение сыгранных, с", _playedDim,
+            new TextBlock { Text = "(0 = держать до сброса Ctrl+R)", Foreground = hintBrush, VerticalAlignment = VerticalAlignment.Center });
+
+        _hotkeys.Width = 260;
+        _hotkeys.FontFamily = new FontFamily("Consolas");
+        _hotkeys.Text = s.PageHotkeys;
+        var resetHotkeys = new Button { Content = "По умолчанию", Padding = new Thickness(8, 3, 8, 3) };
+        resetHotkeys.Click += (_, _) => _hotkeys.Text = HotkeyList.Default;
+        Row(MapPanel, "Горячие клавиши страниц", _hotkeys, resetHotkeys);
+        MapPanel.Children.Add(new TextBlock
+        {
+            Text = "Порядок важен: страница N получает N-ю клавишу (только 0–9 и латинские A–Z, без повторов).",
+            Foreground = hintBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0),
+        });
+    }
+}
