@@ -112,6 +112,7 @@ public static class WindowChromeHelper
         };
 
         window.Content = frame;
+        AppCursors.ApplyTo(window);
 
         if (canResize)
         {

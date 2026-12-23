@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MuroPlayer</AssemblyName>
     <RootNamespace>MuroPlayer</RootNamespace>
-    <Version>0.9.0</Version>
+    <Version>0.9.1</Version>
     <Product>MuroPlayer</Product>
     <Description>Концертный плеер звуковых блоков для Windows</Description>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\cursor_*.cur" />
     <!-- Нативные библиотеки BASS копируются рядом с exe (в т.ч. при PublishSingleFile) -->
     <None Include="native\*.dll">
       <Link>%(Filename)%(Extension)</Link>

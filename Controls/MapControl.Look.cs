@@ -28,10 +28,14 @@ public sealed partial class MapControl
         LoopProgressBrush = MakeBrush(WithAlpha(loopColor, 0x78));
 
         _fontSize = Math.Clamp(s.BlockFontSize, 9, 28);
+        _autoFitFont = s.AutoFitBlockFont;
+        _maxFontSize = Math.Clamp(s.MaxBlockFontSize, 12, 64);
         _playedDimSeconds = Math.Clamp(s.PlayedDimSeconds, 0, 3600);
         _world = null;
         InvalidateVisual();
     }
 
     private double _fontSize = 13;
+    private bool _autoFitFont = true;
+    private double _maxFontSize = 28;
 }

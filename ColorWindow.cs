@@ -113,9 +113,10 @@ public sealed class ColorWindow : Window
             if (ColorUtil.TryParse(hex) is not { } parsed) continue;
             var swatch = new Border
             {
-                Width = 22, Height = 22, Margin = new Thickness(1.5), Cursor = Cursors.Hand,
+                Width = 22, Height = 22, Margin = new Thickness(1.5),
                 Background = ColorUtil.FrozenBrush(parsed),
             };
+            swatch.SetResourceReference(CursorProperty, "HandCursor");
             string captured = hex;
             swatch.MouseLeftButtonDown += (_, _) => Set(captured, true);
             panel.Children.Add(swatch);

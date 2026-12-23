@@ -18,7 +18,7 @@ public partial class MainWindow
     {
         FontSize = 17, FontStyle = FontStyles.Italic, FontWeight = FontWeights.Bold, Margin = new Thickness(12, 0, 12, 0),
         Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0xC0, 0x20, 0xC8)), VerticalAlignment = VerticalAlignment.Center,
-        Background = Brushes.Transparent, ToolTip = "Время работы. Клик обнуляет.",
+        Background = Brushes.Transparent, ToolTip = "Время работы. ПКМ обнуляет.",
     };
     private readonly Stopwatch _uptime = Stopwatch.StartNew(), _meterClock = Stopwatch.StartNew();
     private readonly float[] _fft = new float[512], _spectrum = new float[512];
@@ -58,7 +58,8 @@ public partial class MainWindow
         WindowButton("\uE921", "Свернуть", () => WindowState = WindowState.Minimized, captionStyle);
 
         WindowChrome.SetIsHitTestVisibleInChrome(_uptimeText, true);
-        _uptimeText.MouseLeftButtonDown += (_, _) => _uptime.Restart();
+        _uptimeText.MouseRightButtonDown += (_, e) => { _uptime.Restart(); e.Handled = true; };
+        _uptimeText.MouseRightButtonUp += (_, e) => e.Handled = true;
         DockPanel.SetDock(_uptimeText, Dock.Right);
         bar.Children.Add(_uptimeText);
 

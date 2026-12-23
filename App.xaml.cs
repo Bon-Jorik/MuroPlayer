@@ -19,6 +19,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        AppCursors.RefreshResources();
 
         // Непойманная ошибка в интерфейсе логируется и не роняет программу посреди выступления.
         DispatcherUnhandledException += (_, args) =>

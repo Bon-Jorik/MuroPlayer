@@ -64,8 +64,14 @@ public sealed class AppSettings
     public string ExtraFrameColor { get; set; } = "#4A90E2";
     public string LoopFrameColor { get; set; } = "#9B6BDF";
     public double BlockFontSize { get; set; } = 13;
+    /// <summary>Автоподбор размера шрифта под размеры каждого блока (цель — вписать название целиком).</summary>
+    public bool AutoFitBlockFont { get; set; } = true;
+    /// <summary>Максимальный размер шрифта при автоподборе (12..64).</summary>
+    public double MaxBlockFontSize { get; set; } = 28;
     /// <summary>Время затемнения сыгранного блока, секунды. 0 = держать до ручного сброса (Ctrl+R).</summary>
     public int PlayedDimSeconds { get; set; } = 10;
+    /// <summary>Использовать фирменный курсор MuroPlayer вместо стандартного Windows.</summary>
+    public bool UseCustomCursor { get; set; } = true;
     public double WindowLeft { get; set; }
     public double WindowTop { get; set; }
     public double WindowWidth { get; set; }

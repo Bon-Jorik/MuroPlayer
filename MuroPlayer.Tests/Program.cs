@@ -336,6 +336,30 @@ internal static class Program
             Assert(HotkeyList.Normalize("1 2 a A b! 2") == "12AB", "HotkeyList.Normalize failed");
         });
 
+        Test("Custom .cur cursor files load cleanly in WPF", () =>
+        {
+            string assetsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Assets"));
+            foreach (string name in new[] { "cursor_default.cur", "cursor_hand.cur", "cursor_brush.cur", "cursor_resize.cur", "cursor_pan.cur" })
+            {
+                string path = Path.Combine(assetsDir, name);
+                Assert(File.Exists(path), $"Missing cursor file: {path}");
+                using var fs = File.OpenRead(path);
+                using var cur = new System.Windows.Input.Cursor(fs);
+                Assert(cur != null, $"Failed to load cursor {name}");
+            }
+        });
+
+        Test("MapControl.FitBlockText scales font to fit block size", () =>
+        {
+            var small = MuroPlayer.Controls.MapControl.FitBlockText("Интро", 80, 24, Brushes.White, 1.0, true, 13, 48);
+            var large = MuroPlayer.Controls.MapControl.FitBlockText("Интро", 280, 90, Brushes.White, 1.0, true, 13, 48);
+            var longTitle = MuroPlayer.Controls.MapControl.FitBlockText("Очень длинное название трека для выхода ведущего", 160, 48, Brushes.White, 1.0, true, 13, 48);
+
+            Assert(large.Height > small.Height, "Larger block should render larger text");
+            Assert(small.Height <= 25 && small.MinWidth <= 81, "Small block text should fit without breaking word");
+            Assert(longTitle.Height <= 49, $"Long title should fit inside block height (got {longTitle.Height})");
+        });
+
         Console.WriteLine();
         Console.WriteLine($"Итого: прошло {_passed}, упало {_failed}.");
         return _failed == 0 ? 0 : 1;

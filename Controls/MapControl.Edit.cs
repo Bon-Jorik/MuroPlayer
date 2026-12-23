@@ -31,7 +31,7 @@ public sealed partial class MapControl
     public string? BrushColor
     {
         get => _brush;
-        set { CancelDrag(); _brush = value; Cursor = value == null ? null : Cursors.Pen; }
+        set { CancelDrag(); _brush = value; Cursor = value == null ? null : AppCursors.Brush; }
     }
 
     /// <summary>Конец мазка: прежние цвета покрашенных блоков.</summary>
@@ -137,7 +137,7 @@ public sealed partial class MapControl
         if (_drag == Drag.None)
         {
             var under = BlockAt(p);
-            Cursor = under != null && OnCorner(under, _worldNow) ? Cursors.SizeNWSE : null;
+            Cursor = under != null && OnCorner(under, _worldNow) ? AppCursors.ResizeNWSE : null;
             return;
         }
 
@@ -194,6 +194,7 @@ public sealed partial class MapControl
         _leftActive = false;
         _panning = false;
         _pressed = null;
+        Cursor = _brush == null ? null : AppCursors.Brush;
         if (drag == Drag.None) return;
 
         if (drag is Drag.Move or Drag.Resize)
@@ -234,12 +235,9 @@ public sealed partial class MapControl
                 else
                     _selected.Add(_pressed);
             }
-            // Простой клик в редакторе ещё и проигрывает звук (пустое место останавливает).
-            if (_pressMods == ModifierKeys.None)
-            {
-                if (_pressed != null) BlockClicked?.Invoke(_pressed);
-                else EmptyClicked?.Invoke();
-            }
+            // Простой клик по пустому месту в редакторе останавливает превью (запуск превью — по Пробелу).
+            if (_pressMods == ModifierKeys.None && _pressed == null)
+                EmptyClicked?.Invoke();
         }
         else if (drag == Drag.Frame)
         {

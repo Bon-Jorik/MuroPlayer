@@ -29,7 +29,7 @@ public sealed class VerticalTab : FrameworkElement
 
     public event RoutedEventHandler? Click;
 
-    public VerticalTab() => Cursor = Cursors.Hand;
+    public VerticalTab() => SetResourceReference(CursorProperty, "HandCursor");
 
     private FormattedText Format() =>
         new(_text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,

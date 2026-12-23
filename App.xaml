@@ -133,7 +133,7 @@
             <Setter Property="Foreground" Value="#E6E6E6"/>
             <Setter Property="Margin" Value="8,0"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Cursor" Value="{DynamicResource HandCursor}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
@@ -313,7 +313,7 @@
                                     </RepeatButton>
                                 </Track.IncreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb Focusable="False" Cursor="Hand">
+                                    <Thumb Focusable="False" Cursor="{DynamicResource HandCursor}">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
                                                 <Border x:Name="fader" Width="10" Height="18" CornerRadius="0"

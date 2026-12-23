@@ -67,6 +67,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AppCursors.ApplyTo(this);
 
         string customDir = AppSettings.Current.ProjectsDirectory;
         if (!string.IsNullOrWhiteSpace(customDir))
@@ -631,6 +632,7 @@ public partial class MainWindow : Window
         ApplyStreamSettings();
         ApplyHeader();
         Map.ApplyAppearance();
+        AppCursors.ApplyAll();
 
         int device = ResolveOutputDevice(s.OutputDevice)?.Index ?? 0;
         if (forceReinit)
@@ -708,14 +710,10 @@ public partial class MainWindow : Window
 
     private void OnMapBlockClicked(SoundBlock block)
     {
-        if (!_editMode && StreamFor(Keyboard.Modifiers) is { } stream)
+        if (_editMode) return;
+        if (StreamFor(Keyboard.Modifiers) is { } stream)
         {
             PlayIn(stream, block);
-            return;
-        }
-        if (_editMode)
-        {
-            PreviewBlock(block);
             return;
         }
         PlayBlock(block);

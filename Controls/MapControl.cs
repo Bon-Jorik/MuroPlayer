@@ -234,21 +234,98 @@ public sealed partial class MapControl : FrameworkElement
                 dc.DrawRectangle(BrushFor(fill), IsCovered(index) ? OverlapPen : BorderPen, rect);
 
                 double luminance = (0.299 * fill.R + 0.587 * fill.G + 0.114 * fill.B) / 255.0;
-                var text = new FormattedText(block.Name ?? "", CultureInfo.CurrentUICulture,
-                    FlowDirection.LeftToRight, BlockTypeface, _fontSize,
-                    luminance > 0.6 ? DarkText : LightText, ppd)
-                {
-                    MaxTextWidth = Math.Max(1, rect.Width - 8),
-                    MaxTextHeight = Math.Max(1, rect.Height - 4),
-                    Trimming = TextTrimming.CharacterEllipsis,
-                    TextAlignment = TextAlignment.Center,
-                };
-                dc.DrawText(text, new Point(rect.X + 4, rect.Y + Math.Max(0, (rect.Height - text.Height) / 2)));
+                var brush = luminance > 0.6 ? DarkText : LightText;
+                double padX = Math.Max(12, rect.Width * 0.14);
+                double padY = Math.Max(10, rect.Height * 0.24);
+                double availW = Math.Max(1, rect.Width - padX);
+                double availH = Math.Max(1, rect.Height - padY);
+                var text = FitBlockText(block.Name ?? "", availW, availH, brush, ppd, _autoFitFont, _fontSize, _maxFontSize);
+                dc.DrawText(text, new Point(rect.X + (rect.Width - availW) / 2, rect.Y + Math.Max(0, (rect.Height - text.Height) / 2)));
             }
         }
 
         group.Freeze();
         return group;
+    }
+
+    public static FormattedText FitBlockText(
+        string label, double availW, double availH, Brush brush, double ppd,
+        bool autoFit, double fixedSize, double maxAutoSize)
+    {
+        FormattedText Make(double size, bool bounded)
+        {
+            var ft = new FormattedText(label, CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight, BlockTypeface, size, brush, ppd)
+            {
+                MaxTextWidth = availW,
+                Trimming = bounded ? TextTrimming.CharacterEllipsis : TextTrimming.None,
+                TextAlignment = TextAlignment.Center,
+            };
+            if (bounded) ft.MaxTextHeight = availH;
+            return ft;
+        }
+
+        if (!autoFit || string.IsNullOrWhiteSpace(label))
+            return Make(Math.Clamp(fixedSize, 7, 64), bounded: true);
+
+        const double minSize = 7.0;
+        double hi = Math.Min(Math.Clamp(maxAutoSize, minSize, 64), Math.Max(minSize, availH * 0.85));
+
+        static bool FitsClean(FormattedText ft, double w, double h) =>
+            ft.Height <= h + 0.5 && ft.MinWidth <= w + 0.5;
+
+        // Быстрый путь: помещается на максимальном размере без разрыва слов.
+        var atHi = Make(hi, bounded: false);
+        if (FitsClean(atHi, availW, availH))
+            return atHi;
+
+        // Бинарный поиск максимального размера без разрыва слов.
+        var atMin = Make(minSize, bounded: false);
+        if (FitsClean(atMin, availW, availH))
+        {
+            double lo = minSize;
+            FormattedText bestFt = atMin;
+            for (int i = 0; i < 7; i++)
+            {
+                double mid = (lo + hi) * 0.5;
+                var candidate = Make(mid, bounded: false);
+                if (FitsClean(candidate, availW, availH))
+                {
+                    lo = mid;
+                    bestFt = candidate;
+                }
+                else
+                {
+                    hi = mid;
+                }
+            }
+            return bestFt;
+        }
+
+        // Запасной путь (длинное имя файла без пробелов): разрешаем перенос, но стараемся уместить целиком.
+        if (atMin.Height <= availH + 0.5)
+        {
+            double lo = minSize;
+            FormattedText bestFt = atMin;
+            for (int i = 0; i < 7; i++)
+            {
+                double mid = (lo + hi) * 0.5;
+                var candidate = Make(mid, bounded: false);
+                if (candidate.Height <= availH + 0.5)
+                {
+                    lo = mid;
+                    bestFt = candidate;
+                }
+                else
+                {
+                    hi = mid;
+                }
+            }
+            return bestFt;
+        }
+
+        // Крайний случай: не влезает даже на 7 pt — аккуратно обрезаем с многоточием.
+        return Make(minSize, bounded: true);
     }
 
     private void DrawGrid(DrawingContext dc, double w, double h, double ox, double oy)
@@ -489,6 +566,7 @@ public sealed partial class MapControl : FrameworkElement
         _panStart = e.GetPosition(this);
         _panViewX = _viewX;
         _panViewY = _viewY;
+        Cursor = AppCursors.Pan;
         CaptureIfNeeded();
         e.Handled = true;
     }
@@ -502,6 +580,7 @@ public sealed partial class MapControl : FrameworkElement
         {
             // Отпускание потерялось (например, переключились в другое окно).
             _panning = false;
+            Cursor = _brush == null ? null : AppCursors.Brush;
             ReleaseIfIdle();
             return;
         }
@@ -517,6 +596,7 @@ public sealed partial class MapControl : FrameworkElement
         base.OnMouseUp(e);
         if (e.ChangedButton != MouseButton.Middle || !_panning) return;
         _panning = false;
+        Cursor = _brush == null ? null : AppCursors.Brush;
         ReleaseIfIdle();
         e.Handled = true;
     }

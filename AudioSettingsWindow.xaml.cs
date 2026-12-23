@@ -162,13 +162,74 @@ public partial class AudioSettingsWindow : Window
         ColorRow("Рамка дополнительного", s.ExtraFrameColor, "#4A90E2", c => s.ExtraFrameColor = c);
         ColorRow("Рамка цикличного", s.LoopFrameColor, "#9B6BDF", c => s.LoopFrameColor = c);
 
-        var font = new Slider { Minimum = 9, Maximum = 28, Width = 200, Value = Math.Clamp(s.BlockFontSize, 9, 28), IsSnapToTickEnabled = true, TickFrequency = 1 };
-        font.ValueChanged += (_, _) => s.BlockFontSize = font.Value;
-        Row(MapPanel, "Размер подписей на блоках", font);
+        var autoFitCheck = new CheckBox
+        {
+            Content = "Автоподбор шрифта под размер блока (вписывать название целиком)",
+            IsChecked = s.AutoFitBlockFont,
+            Margin = new Thickness(0, 8, 0, 2),
+        };
+        MapPanel.Children.Add(autoFitCheck);
+
+        var fontTitle = new TextBlock { Width = 210, VerticalAlignment = VerticalAlignment.Center };
+        var fontValue = new TextBlock { Width = 44, VerticalAlignment = VerticalAlignment.Center, Foreground = hintBrush };
+        var fontSlider = new Slider { Width = 200, IsSnapToTickEnabled = true, TickFrequency = 1 };
+        bool syncingFont = false;
+        void SyncFontControls()
+        {
+            syncingFont = true;
+            if (s.AutoFitBlockFont)
+            {
+                fontTitle.Text = "Макс. размер шрифта";
+                fontSlider.Minimum = 12;
+                fontSlider.Maximum = 64;
+                fontSlider.Value = Math.Clamp(s.MaxBlockFontSize, 12, 64);
+            }
+            else
+            {
+                fontTitle.Text = "Размер подписей на блоках";
+                fontSlider.Minimum = 9;
+                fontSlider.Maximum = 28;
+                fontSlider.Value = Math.Clamp(s.BlockFontSize, 9, 28);
+            }
+            fontValue.Text = $"{fontSlider.Value:0} pt";
+            syncingFont = false;
+        }
+        autoFitCheck.Click += (_, _) =>
+        {
+            s.AutoFitBlockFont = autoFitCheck.IsChecked == true;
+            SyncFontControls();
+        };
+        fontSlider.ValueChanged += (_, _) =>
+        {
+            if (syncingFont) return;
+            if (s.AutoFitBlockFont) s.MaxBlockFontSize = fontSlider.Value;
+            else s.BlockFontSize = fontSlider.Value;
+            fontValue.Text = $"{fontSlider.Value:0} pt";
+        };
+        SyncFontControls();
+        var fontRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        fontRow.Children.Add(fontTitle);
+        fontSlider.Margin = new Thickness(0, 0, 8, 0);
+        fontRow.Children.Add(fontSlider);
+        fontRow.Children.Add(fontValue);
+        MapPanel.Children.Add(fontRow);
 
         _playedDim.Text = s.PlayedDimSeconds.ToString();
         Row(MapPanel, "Затемнение сыгранных, с", _playedDim,
             new TextBlock { Text = "(0 = держать до сброса Ctrl+R)", Foreground = hintBrush, VerticalAlignment = VerticalAlignment.Center });
+
+        var customCursor = new CheckBox
+        {
+            Content = "Фирменный курсор MuroPlayer",
+            IsChecked = s.UseCustomCursor,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        customCursor.Click += (_, _) =>
+        {
+            s.UseCustomCursor = customCursor.IsChecked == true;
+            AppCursors.ApplyAll();
+        };
+        MapPanel.Children.Add(customCursor);
 
         _hotkeys.Width = 260;
         _hotkeys.FontFamily = new FontFamily("Consolas");
