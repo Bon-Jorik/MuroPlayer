@@ -70,7 +70,10 @@ public partial class AudioSettingsWindow : Window
     {
         if (_loading) return;
         if (DeviceCombo.SelectedItem is AudioDeviceInfo d)
+        {
             AppSettings.Current.RehearsalDevice = d.Index == 0 ? AppSettings.NoDevice : d.Name;
+            UiSounds.InvalidateDevice();
+        }
     }
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => LoadDevices();
@@ -107,6 +110,50 @@ public partial class AudioSettingsWindow : Window
     private void AddStreamFields(AppSettings s)
     {
         var hintBrush = ColorUtil.FrozenBrush(Color.FromRgb(0x9A, 0xA5, 0xB1));
+
+        // Звуки интерфейса в секции устройств (выводятся на устройство редактора).
+        var uiSoundCheck = new CheckBox
+        {
+            Content = "Звуки интерфейса (кнопки, вкладки, смена режима, сохранение, ошибки)",
+            IsChecked = s.UiSoundsEnabled,
+            Margin = new Thickness(0, 2, 0, 6),
+        };
+        uiSoundCheck.Click += (_, _) => s.UiSoundsEnabled = uiSoundCheck.IsChecked == true;
+        DevicePanel.Children.Add(uiSoundCheck);
+
+        var uiVolRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var uiVolText = new TextBlock
+        {
+            Text = $"{Math.Clamp(s.UiSoundsVolume, 0, 1) * 100:0}%",
+            Width = 44, VerticalAlignment = VerticalAlignment.Center, Foreground = hintBrush,
+        };
+        var uiVolSlider = new Slider
+        {
+            Minimum = 0, Maximum = 100, Width = 200,
+            Value = Math.Round(Math.Clamp(s.UiSoundsVolume, 0, 1) * 100),
+            IsSnapToTickEnabled = true, TickFrequency = 5,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        uiVolSlider.ValueChanged += (_, _) =>
+        {
+            s.UiSoundsVolume = Math.Round(uiVolSlider.Value / 100.0, 2);
+            uiVolText.Text = $"{uiVolSlider.Value:0}%";
+        };
+        var uiTestBtn = new Button
+        {
+            Content = "Проверить", Tag = "SilentUi", Padding = new Thickness(10, 3, 10, 3),
+        };
+        uiTestBtn.Click += (_, _) => UiSounds.Play(UiSoundKind.Save, forcePreview: true);
+        uiVolRow.Children.Add(new TextBlock { Text = "Громкость звуков интерфейса", Width = 210, VerticalAlignment = VerticalAlignment.Center });
+        uiVolRow.Children.Add(uiVolSlider);
+        uiVolRow.Children.Add(uiVolText);
+        uiVolRow.Children.Add(uiTestBtn);
+        DevicePanel.Children.Add(uiVolRow);
+        DevicePanel.Children.Add(new TextBlock
+        {
+            Text = "Выводятся на устройство редактора. Если оно совпадает с основным выходом, в режиме плеера звуки автоматически отключаются.",
+            Foreground = hintBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0),
+        });
 
         void Row(Panel panel, string title, params UIElement[] items)
         {

@@ -21,7 +21,14 @@
             <Button x:Name="EditModeButton" DockPanel.Dock="Left" Content="P" Width="32" Height="32" Padding="0" Margin="0"
                     FontSize="18" FontWeight="Bold" Focusable="False" ToolTip="Режим редактирования (P или ~)"
                     Click="EditModeButton_Click"/>
-            <Button x:Name="RehearsalButton" DockPanel.Dock="Right" Content="Репетиция" Click="RehearsalButton_Click" Focusable="False"/>
+            <Button x:Name="RehearsalButton" DockPanel.Dock="Right" Content="Репетиция"
+                    ToolTip="Окно репетиции. Клик — открыть, перетащите на блок — открыть этот звук"
+                    Click="RehearsalButton_Click"
+                    PreviewMouseLeftButtonDown="RehearsalButton_PreviewMouseLeftButtonDown"
+                    PreviewMouseMove="RehearsalButton_PreviewMouseMove"
+                    PreviewMouseLeftButtonUp="RehearsalButton_PreviewMouseLeftButtonUp"
+                    LostMouseCapture="RehearsalButton_LostMouseCapture"
+                    Focusable="False"/>
             <Button x:Name="ResetPlayedButton" DockPanel.Dock="Right" Content="Сброс отметок"
                     ToolTip="Снять затемнение с уже сыгранных блоков (Ctrl+R)"
                     Click="ResetPlayedButton_Click" Focusable="False" IsEnabled="False"/>
@@ -72,10 +79,10 @@
 
             <!-- Вертикальные вкладки слева -->
             <StackPanel Grid.Column="0">
-                <local:VerticalTab Text="ЭФФЕКТЫ" Click="EffectsTab_Click" Margin="0,8,0,0"/>
-                <local:VerticalTab Text="ПРОЕКТЫ" Click="ProjectsTab_Click" Margin="0,8,0,0"/>
+                <local:VerticalTab x:Name="EffectsTab" Text="ЭФФЕКТЫ" Click="EffectsTab_Click" Margin="0,8,0,0"/>
+                <local:VerticalTab x:Name="ProjectsTab" Text="ПРОЕКТЫ" Click="ProjectsTab_Click" Margin="0,8,0,0"/>
                 <local:VerticalTab x:Name="AudioButton" Text="НАСТРОЙКИ" Click="AudioButton_Click" Margin="0,8,0,0"/>
-                <local:VerticalTab Text="ПОМОЩЬ" Click="HelpTab_Click" Margin="0,8,0,0"/>
+                <local:VerticalTab x:Name="HelpTab" Text="ПОМОЩЬ" Click="HelpTab_Click" Margin="0,8,0,0"/>
             </StackPanel>
 
             <!-- Панель проектов: выезжает поверх карты -->

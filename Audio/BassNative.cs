@@ -43,6 +43,7 @@ internal static class Bass
     // Флаги потоков
     public const uint SAMPLE_FLOAT = 0x100;
     public const uint SAMPLE_LOOP = 4;
+    public const uint SAMPLE_OVER_POS = 0x20000;
     public const uint STREAM_PRESCAN = 0x20000;
     public const uint STREAM_DECODE = 0x200000;
     public const uint UNICODE = 0x80000000;
@@ -77,6 +78,11 @@ internal static class Bass
     public static extern uint BASS_StreamCreateFile(bool mem, [MarshalAs(UnmanagedType.LPWStr)] string file,
         ulong offset, ulong length, uint flags);
     [DllImport(Lib)] public static extern bool BASS_StreamFree(uint handle);
+
+    [DllImport(Lib)]
+    public static extern uint BASS_SampleLoad(bool mem, byte[] data, ulong offset, uint length, uint max, uint flags);
+    [DllImport(Lib)] public static extern uint BASS_SampleGetChannel(uint handle, uint flags);
+    [DllImport(Lib)] public static extern bool BASS_SampleFree(uint handle);
 
     [DllImport(Lib)] public static extern bool BASS_ChannelPlay(uint handle, bool restart);
     [DllImport(Lib)] public static extern bool BASS_ChannelPause(uint handle);

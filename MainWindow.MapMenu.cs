@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using MuroPlayer.Audio;
 using MuroPlayer.Model;
 
 namespace MuroPlayer;
@@ -155,15 +156,18 @@ public partial class MainWindow
         SetStatus($"Удалено звуков: {count} (Ctrl+Z вернёт)");
     }
 
-    private void OpenInRehearsal(SoundBlock block)
+    private bool OpenInRehearsal(SoundBlock block)
     {
         if (!File.Exists(block.FilePath))
         {
+            UiSounds.Play(UiSoundKind.Error);
             SetStatus("Файл не найден: " + block.FilePath);
-            return;
+            return false;
         }
         RehearsalButton_Click(this, new RoutedEventArgs());
-        _rehearsal?.OpenFile(block.FilePath);
+        _rehearsal?.OpenBlock(block.FilePath, block.StartMs, block.EndMs);
+        SetStatus($"Открыт в репетиции: «{block.Name}»");
+        return true;
     }
 
     private void ShowFile(SoundBlock block)

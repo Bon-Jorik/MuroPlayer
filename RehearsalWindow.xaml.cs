@@ -143,6 +143,28 @@ public partial class RehearsalWindow : Window
         if (_player != null) (Owner as MainWindow)?.TakeFromRehearsal(_filePath, _player.Position, isStart);
     }
 
+    internal void OpenBlock(string path, int startMs, int endMs)
+    {
+        OpenFile(path);
+        if (_player == null) return;
+
+        double startSec = Math.Clamp(startMs / 1000.0, 0, _player.Length);
+        double endSec = endMs > startMs ? Math.Min(endMs / 1000.0, _player.Length) : 0;
+
+        if (startSec > 0)
+        {
+            _player.Position = startSec;
+            _smoother.Reset(startSec);
+            Wave.Position = startSec;
+        }
+        if (startMs > 0 || endMs > 0)
+        {
+            _loopA = startSec;
+            _loopB = endSec > startSec ? endSec : _player.Length;
+            ApplyLoop();
+        }
+    }
+
     internal void OpenFile(string path)
     {
         var np = CreatePlayer(path);

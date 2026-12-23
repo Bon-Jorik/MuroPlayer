@@ -47,6 +47,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            UiSounds.Play(UiSoundKind.Error);
             SetStatus($"Не удалось запустить «{block.Name}»: {ex.Message}");
         }
     }

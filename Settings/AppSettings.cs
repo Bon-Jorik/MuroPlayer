@@ -24,6 +24,9 @@ public sealed class AppSettings
 
     public double Volume { get; set; } = 0.8;
     public double EditorVolume { get; set; } = 0.5;
+    /// <summary>Звуки интерфейса программы (выводятся на устройство редактора; громкость по умолчанию 75%).</summary>
+    public bool UiSoundsEnabled { get; set; } = true;
+    public double UiSoundsVolume { get; set; } = 0.75;
     public bool PreservePitch { get; set; }
     public int FadeInMs { get; set; } = 0;
     public int FadeOutMs { get; set; } = 500;

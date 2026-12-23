@@ -360,6 +360,31 @@ internal static class Program
             Assert(longTitle.Height <= 49, $"Long title should fit inside block height (got {longTitle.Height})");
         });
 
+        Test("UiSounds: concert-safe routing and valid WAV synthesis", () =>
+        {
+            // Концертная защита: если наушники редактора совпадают с основным выходом — в режиме плеера тишина!
+            Assert(!UiSounds.ShouldPlay(true, 0.75, editorDevice: 1, mainDevice: 1, isEditMode: false),
+                "Player mode with shared device must stay silent");
+            Assert(UiSounds.ShouldPlay(true, 0.75, editorDevice: 1, mainDevice: 1, isEditMode: true),
+                "Edit mode with shared device should play");
+            Assert(UiSounds.ShouldPlay(true, 0.75, editorDevice: 2, mainDevice: 1, isEditMode: false),
+                "Player mode with separate headphones device should play");
+            Assert(!UiSounds.ShouldPlay(false, 0.75, editorDevice: 2, mainDevice: 1, isEditMode: true),
+                "Disabled UI sounds must stay silent");
+            Assert(!UiSounds.ShouldPlay(true, 0.75, editorDevice: 0, mainDevice: 1, isEditMode: true),
+                "NoDevice (0) must stay silent");
+            Assert(UiSounds.ShouldPlay(true, 0.75, editorDevice: 1, mainDevice: 1, isEditMode: false, forcePreview: true),
+                "Test preview button should play even when devices match");
+
+            foreach (UiSoundKind kind in Enum.GetValues<UiSoundKind>())
+            {
+                byte[] wav = UiSounds.SynthesizeWav(kind);
+                Assert(wav.Length > 44, $"WAV too short for {kind}");
+                Assert(wav[0] == 'R' && wav[1] == 'I' && wav[2] == 'F' && wav[3] == 'F', $"Invalid RIFF header for {kind}");
+                Assert(wav[8] == 'W' && wav[9] == 'A' && wav[10] == 'V' && wav[11] == 'E', $"Invalid WAVE header for {kind}");
+            }
+        });
+
         Console.WriteLine();
         Console.WriteLine($"Итого: прошло {_passed}, упало {_failed}.");
         return _failed == 0 ? 0 : 1;

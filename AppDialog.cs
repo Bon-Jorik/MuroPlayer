@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using MuroPlayer.Audio;
 using MuroPlayer.Settings;
 
 namespace MuroPlayer;
@@ -140,6 +141,8 @@ public sealed class AppDialog : Window
             dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             dlg.ShowInTaskbar = true;
         }
+        if (icon == MessageBoxImage.Error) UiSounds.Play(UiSoundKind.Error);
+        else if (icon is MessageBoxImage.Warning or MessageBoxImage.Question) UiSounds.Play(UiSoundKind.Warning);
         dlg.ShowDialog();
         return dlg._result;
     }

@@ -48,6 +48,8 @@ public sealed partial class MapControl : FrameworkElement
     private static readonly SolidColorBrush PlayedDimBrush = MakeBrush(Color.FromArgb(0x75, 0x0A, 0x0D, 0x12));
     private static readonly SolidColorBrush PlayedMarkBrush = MakeBrush(Color.FromArgb(0xCC, 0x9A, 0xA5, 0xB1));
     private static readonly SolidColorBrush TimeBgBrush = MakeBrush(Color.FromArgb(0xB8, 0x10, 0x13, 0x18));
+    private static readonly SolidColorBrush DropTargetFill = MakeBrush(Color.FromArgb(0x40, 0x4A, 0x90, 0xE2));
+    private static readonly Pen DropTargetPen = MakePen(Color.FromRgb(0x4A, 0x90, 0xE2), 2);
     private static readonly SolidColorBrush ErrorBadgeBrush = MakeBrush(Color.FromRgb(0xD6, 0x45, 0x45));
     private static readonly Pen ErrorPen = MakePen(Color.FromRgb(0xD6, 0x45, 0x45), 1.5);
     private static readonly Pen BorderPen = MakePen(Color.FromRgb(0x3A, 0x44, 0x52));
@@ -77,6 +79,7 @@ public sealed partial class MapControl : FrameworkElement
     private readonly HashSet<Guid> _errorIds = new();
     private int _playedDimSeconds = 10;
     private DrawingGroup? _world;
+    private SoundBlock? _dropTarget;
     private IReadOnlyList<PlayingInfo> _playing = Array.Empty<PlayingInfo>();
     private bool _showOrigin;
     private double _viewX;
@@ -101,6 +104,21 @@ public sealed partial class MapControl : FrameworkElement
     public double ViewY => _viewY;
     public double Zoom => _zoom;
     public bool HasPlayedMarks => _played.Count > 0;
+
+    /// <summary>Подсветка целевого блока при перетаскивании кнопки «Репетиция».</summary>
+    public SoundBlock? DropTarget
+    {
+        get => _dropTarget;
+        set
+        {
+            if (ReferenceEquals(_dropTarget, value)) return;
+            _dropTarget = value;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>Возвращает блок в точке карты (координаты относительно MapControl) или null.</summary>
+    public SoundBlock? BlockAtPoint(Point p) => BlockAt(p);
 
     /// <summary>Показывать перекрестие нулевой точки (режим редактирования). Сетка видна всегда.</summary>
     public bool ShowOrigin
@@ -461,6 +479,11 @@ public sealed partial class MapControl : FrameworkElement
         DrawStatusOverlays(dc, ox, oy);
         DrawPlaying(dc, ox, oy);
         DrawEditing(dc, ox, oy);
+        if (_dropTarget != null && _byId.ContainsKey(_dropTarget.Id))
+        {
+            var r = ScreenRect(_dropTarget, ox, oy);
+            dc.DrawRectangle(DropTargetFill, DropTargetPen, r);
+        }
         DrawOffscreen(dc, w, h, ox, oy);
     }
 

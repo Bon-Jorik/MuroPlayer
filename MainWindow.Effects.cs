@@ -33,7 +33,12 @@ public partial class MainWindow
             foreach (var p in _extra.Players) _extra.Prepare?.Invoke(p);
             foreach (var p in _loop.Players) _loop.Prepare?.Invoke(p);
         }) { Owner = this };
-        _effects.Closed += (_, _) => _effects = null;
+        _effects.Closed += (_, _) =>
+        {
+            _effects = null;
+            EffectsTab.IsActive = false;
+        };
+        EffectsTab.IsActive = true;
         _effects.Show();
     }
 

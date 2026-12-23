@@ -52,11 +52,19 @@ public partial class MainWindow : Window
     private List<PageEntry> _pageEntries = new();
     private Point _dragStart;
     private PageEntry? _dragEntry;
+    private bool _rehearsalPressed;
+    private bool _rehearsalDragging;
+    private Point _rehearsalDragStart;
+    private System.Windows.Controls.Primitives.Popup? _dragBadge;
+    private Border? _dragBadgeBorder;
+    private TextBlock? _dragBadgeIcon;
+    private TextBlock? _dragBadgeText;
     private string _lastNowPlaying = "";
     private int _lastErrorVersion = -1;
     private IReadOnlyList<ProjectInfo> _projects = Array.Empty<ProjectInfo>();
     private Project? _project;
     private bool _editMode;
+    private bool _initialized;
     private readonly EditHistory _history = new();
     private bool _refreshing;
     private DateTime _dirtySince = DateTime.Now;
@@ -104,6 +112,7 @@ public partial class MainWindow : Window
         Map.ViewChanged += OnMapViewChanged;
 
         SetEditMode(false);
+        _initialized = true;
         RefreshProjectList();
         OpenInitialProject();
     }
@@ -126,6 +135,25 @@ public partial class MainWindow : Window
 
     private void SetEditMode(bool on)
     {
+        if (_initialized)
+        {
+            // При выходе из редактирования успеваем проиграть подтверждающий щелчок, затем включаем тишину плеера.
+            if (on)
+            {
+                UiSounds.IsEditMode = true;
+                UiSounds.Play(UiSoundKind.ModeEdit);
+            }
+            else
+            {
+                UiSounds.Play(UiSoundKind.ModePlayer);
+                UiSounds.IsEditMode = false;
+            }
+        }
+        else
+        {
+            UiSounds.IsEditMode = on;
+        }
+
         _editMode = on;
         if (on)
             EditModeButton.Background = ColorUtil.FrozenBrush(Color.FromRgb(0xC0, 0x60, 0x1A));
@@ -149,6 +177,7 @@ public partial class MainWindow : Window
         AuditProjectButton.IsEnabled = hasProject;
         RelinkProjectButton.IsEnabled = _editMode && hasProject;
         CollectMediaButton.IsEnabled = _editMode && hasProject;
+        AddPageButton.Visibility = _editMode ? Visibility.Visible : Visibility.Collapsed;
         AddPageButton.IsEnabled = _editMode && hasProject;
         _toolbar.IsEnabled = CurrentPage != null;
         SaveButton.IsEnabled = hasProject;
@@ -274,7 +303,11 @@ public partial class MainWindow : Window
         }
         UpdateTitle();
         UpdateSaveButtonVisibility();
-        if (!silent) SetStatus($"Сохранено в {DateTime.Now:HH:mm:ss}");
+        if (!silent)
+        {
+            UiSounds.Play(UiSoundKind.Save);
+            SetStatus($"Сохранено в {DateTime.Now:HH:mm:ss}");
+        }
         return true;
     }
 
@@ -491,6 +524,7 @@ public partial class MainWindow : Window
     private void PageTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_refreshing) return;
+        UiSounds.Play(UiSoundKind.Tab);
         RefreshBlocks();
         UpdateButtons();
     }
@@ -638,6 +672,7 @@ public partial class MainWindow : Window
         if (forceReinit)
         {
             StopEverything();
+            UiSounds.InvalidateDevice();
             if (_cache.Device > 0) AudioEngine.ResetDevice(_cache.Device);
             if (device > 0) AudioEngine.ResetDevice(device);
             _cache.Reset();
@@ -701,6 +736,7 @@ public partial class MainWindow : Window
         var player = _cache.Get(block, out string? error);
         if (player == null)
         {
+            UiSounds.Play(UiSoundKind.Error);
             SetStatus($"Не удалось запустить «{block.Name}»: {error}");
             return;
         }
@@ -1170,6 +1206,139 @@ public partial class MainWindow : Window
         _rehearsal.Show();
     }
 
+    private void RehearsalButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _rehearsalPressed = true;
+        _rehearsalDragging = false;
+        _rehearsalDragStart = e.GetPosition(this);
+    }
+
+    private void RehearsalButton_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_rehearsalPressed) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            CancelRehearsalDrag();
+            return;
+        }
+
+        Point pos = e.GetPosition(this);
+        if (!_rehearsalDragging)
+        {
+            if ((pos - _rehearsalDragStart).Length < 5) return;
+            _rehearsalDragging = true;
+            RehearsalButton.BorderBrush = ColorUtil.FrozenBrush(Color.FromRgb(0xC0, 0x60, 0x1A));
+            RehearsalButton.CaptureMouse();
+            Mouse.OverrideCursor = AppCursors.Hand;
+            EnsureDragBadge();
+        }
+
+        Point mapPos = e.GetPosition(Map);
+        bool overMap = mapPos.X >= 0 && mapPos.Y >= 0 && mapPos.X <= Map.ActualWidth && mapPos.Y <= Map.ActualHeight;
+        var target = overMap ? Map.BlockAtPoint(mapPos) : null;
+        Map.DropTarget = target;
+        UpdateDragBadge(pos, target);
+        SetStatus(target != null
+            ? $"Отпустите, чтобы открыть «{target.Name}» в окне репетиции"
+            : "Перетащите кнопку «Репетиция» на нужный блок");
+    }
+
+    private void EnsureDragBadge()
+    {
+        if (_dragBadge != null) return;
+        _dragBadgeIcon = new TextBlock
+        {
+            Text = "\uE7F6", // наушники (Segoe MDL2 Assets)
+            FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        _dragBadgeText = new TextBlock
+        {
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 220,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(_dragBadgeIcon);
+        row.Children.Add(_dragBadgeText);
+
+        _dragBadgeBorder = new Border
+        {
+            Background = ColorUtil.FrozenBrush(Color.FromArgb(0xEE, 0x14, 0x17, 0x1C)),
+            BorderThickness = new Thickness(1.5),
+            Padding = new Thickness(8, 4, 9, 4),
+            IsHitTestVisible = false,
+            Child = row,
+        };
+        _dragBadge = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = this,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Relative,
+            AllowsTransparency = true,
+            IsHitTestVisible = false,
+            StaysOpen = true,
+            Child = _dragBadgeBorder,
+        };
+    }
+
+    private void UpdateDragBadge(Point windowPos, SoundBlock? target)
+    {
+        if (_dragBadge == null || _dragBadgeBorder == null || _dragBadgeIcon == null || _dragBadgeText == null) return;
+        var accent = target != null
+            ? ColorUtil.FrozenBrush(Color.FromRgb(0x4A, 0x90, 0xE2))
+            : ColorUtil.FrozenBrush(Color.FromRgb(0xF0, 0x8A, 0x2E));
+        _dragBadgeBorder.BorderBrush = accent;
+        _dragBadgeIcon.Foreground = accent;
+        _dragBadgeText.Text = target != null ? target.Name : "Репетиция";
+        _dragBadge.HorizontalOffset = windowPos.X + 3;
+        _dragBadge.VerticalOffset = windowPos.Y - 32;
+        if (!_dragBadge.IsOpen) _dragBadge.IsOpen = true;
+    }
+
+    private void RehearsalButton_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_rehearsalDragging)
+        {
+            _rehearsalPressed = false;
+            return;
+        }
+
+        var target = Map.DropTarget;
+        CancelRehearsalDrag();
+        e.Handled = true; // не вызываем обычный Click
+
+        if (target != null)
+        {
+            if (OpenInRehearsal(target))
+                UiSounds.Play(UiSoundKind.Tab);
+        }
+        else
+        {
+            SetStatus("");
+        }
+    }
+
+    private void RehearsalButton_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_rehearsalDragging) CancelRehearsalDrag();
+    }
+
+    private void CancelRehearsalDrag()
+    {
+        _rehearsalPressed = false;
+        _rehearsalDragging = false;
+        Map.DropTarget = null;
+        if (_dragBadge != null) _dragBadge.IsOpen = false;
+        RehearsalButton.ClearValue(BorderBrushProperty);
+        Mouse.OverrideCursor = null;
+        if (RehearsalButton.IsMouseCaptured) RehearsalButton.ReleaseMouseCapture();
+    }
+
     private void AudioButton_Click(object sender, RoutedEventArgs e)
     {
         if (_audio != null)
@@ -1181,10 +1350,12 @@ public partial class MainWindow : Window
         _audio.Closed += (_, _) =>
         {
             _audio = null;
+            AudioButton.IsActive = false;
             ApplyAudioSettings();
             RefreshPageLabels();
             PrepareCurrentPage();
         };
+        AudioButton.IsActive = true;
         _audio.Show();
     }
 
@@ -1211,7 +1382,12 @@ public partial class MainWindow : Window
             return;
         }
         _help = new HelpWindow { Owner = this };
-        _help.Closed += (_, _) => _help = null;
+        _help.Closed += (_, _) =>
+        {
+            _help = null;
+            HelpTab.IsActive = false;
+        };
+        HelpTab.IsActive = true;
         _help.Show();
     }
 

@@ -88,9 +88,11 @@ public partial class MainWindow
         if (ProjectsPanel.Visibility == Visibility.Visible)
         {
             ProjectsPanel.Visibility = Visibility.Collapsed;
+            ProjectsTab.IsActive = false;
             return;
         }
         ProjectsPanel.Visibility = Visibility.Visible;
+        ProjectsTab.IsActive = true;
         FadeIn(ProjectsPanel);
         var slide = new System.Windows.Media.TranslateTransform();
         ProjectsPanel.RenderTransform = slide;

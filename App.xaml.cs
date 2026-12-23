@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MuroPlayer.Audio;
@@ -20,6 +22,16 @@ public partial class App : Application
     {
         base.OnStartup(e);
         AppCursors.RefreshResources();
+
+        EventManager.RegisterClassHandler(typeof(Button), ButtonBase.ClickEvent,
+            new RoutedEventHandler((sender, _) =>
+            {
+                if (sender is Button b && (b.Name is "EditModeButton" or "SaveButton" || b.Tag as string == "SilentUi"))
+                    return;
+                UiSounds.Play(UiSoundKind.Click);
+            }));
+        EventManager.RegisterClassHandler(typeof(CheckBox), ButtonBase.ClickEvent,
+            new RoutedEventHandler((_, _) => UiSounds.Play(UiSoundKind.Click)));
 
         // Непойманная ошибка в интерфейсе логируется и не роняет программу посреди выступления.
         DispatcherUnhandledException += (_, args) =>
@@ -58,6 +70,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         AppSettings.Current.Save();
+        UiSounds.Shutdown();
         AudioEngine.Shutdown();
         base.OnExit(e);
     }
