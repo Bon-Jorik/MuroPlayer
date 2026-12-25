@@ -5,7 +5,7 @@ using MuroPlayer.Settings;
 
 namespace MuroPlayer;
 
-/// <summary>Рисованная часть верхней строки: название, надпись, шкалы громкости, спектр.</summary>
+/// <summary>Рисованная часть верхней строки: название, надпись, шкала громкости, спектр.</summary>
 public sealed class HeaderView : FrameworkElement
 {
     private const int Ticks = 46, Bars = 48;
@@ -16,7 +16,11 @@ public sealed class HeaderView : FrameworkElement
         new(new FontFamily("Segoe UI"), FontStyles.Italic, FontWeights.Black, FontStretches.Normal);
 
     private readonly float[] _bars = new float[Bars];
-    private float _left, _right;
+    private float _level;
+
+    /// <summary>Отступы слева (иконка) и справа (таймер и кнопки окна) для центрирования по всей ширине окна.</summary>
+    public double LeftInset { get; set; }
+    public double RightInset { get; set; }
 
     // Кэш текста и контура, чтобы не пересоздавать FormattedText 30 раз в секунду.
     private double _cachedPpd;
@@ -44,11 +48,10 @@ public sealed class HeaderView : FrameworkElement
         static float Scale(float v, float floorDb) =>
             v <= 0 ? 0 : Math.Clamp(1 - 20 * MathF.Log10(v) / floorDb, 0, 1);
 
-        float nextLeft = Math.Max(Scale(left, -48), Math.Max(0f, _left - 0.06f));
-        float nextRight = Math.Max(Scale(right, -48), Math.Max(0f, _right - 0.06f));
-        bool changed = Math.Abs(nextLeft - _left) > 1e-4f || Math.Abs(nextRight - _right) > 1e-4f;
-        _left = nextLeft;
-        _right = nextRight;
+        float peakLr = Math.Max(left, right);
+        float nextLevel = Math.Max(Scale(peakLr, -48), Math.Max(0f, _level - 0.06f));
+        bool changed = Math.Abs(nextLevel - _level) > 1e-4f;
+        _level = nextLevel;
 
         int maxBin = spectrum.Length - 1;
         for (int i = 0; i < Bars; i++)
@@ -88,7 +91,7 @@ public sealed class HeaderView : FrameworkElement
         {
             _cachedPpd = ppd;
             _cachedTitle = new FormattedText("MuroPlayer", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                HeaderTypeface, 15, Grey, ppd);
+                HeaderTypeface, 14, Grey, ppd);
             _cachedLogo = null;
             _cachedLogoText = null;
         }
@@ -97,7 +100,7 @@ public sealed class HeaderView : FrameworkElement
             _cachedLogoText = logoText;
             _cachedLogo = logoText.Length > 0
                 ? new FormattedText(logoText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                    HeaderTypeface, 18, Lit, ppd)
+                    HeaderTypeface, 17, Lit, ppd)
                 : null;
         }
     }
@@ -111,14 +114,14 @@ public sealed class HeaderView : FrameworkElement
         double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         EnsureTextCache(ppd, s.HeaderText ?? "");
 
-        double titleEnd = 12;
+        double titleEnd = LeftInset + 12;
         if (s.ShowTitle && _cachedTitle != null)
         {
-            dc.DrawText(_cachedTitle, new Point(12, (h - _cachedTitle.Height) / 2));
+            dc.DrawText(_cachedTitle, new Point(LeftInset + 12, (h - _cachedTitle.Height) / 2));
             titleEnd += _cachedTitle.Width + 16;
         }
 
-        double half = 0;
+        double half = 6;
         if (s.ShowLogo && _cachedLogo != null)
         {
             var at = new Point(center - _cachedLogo.Width / 2, (h - _cachedLogo.Height) / 2);
@@ -127,32 +130,42 @@ public sealed class HeaderView : FrameworkElement
             half = _cachedLogo.Width / 2 + 12;
         }
 
-        // Ширина одной шкалы подстраивается под свободное место.
-        double step = Math.Min(5, (center - half - titleEnd) / Ticks);
+        // Симметричная ширина для левой шкалы громкости и правого анализатора спектра.
+        const double maxWing = Ticks * 5.0; // 230 px
+        double leftAvail = Math.Max(0, center - half - titleEnd);
+        double rightAvail = Math.Max(0, (w - RightInset) - (center + half));
+        bool canSpectrum = s.ShowSpectrum && rightAvail / Bars >= 2.2;
+        double wing = s.ShowMeters && canSpectrum
+            ? Math.Min(maxWing, Math.Min(leftAvail, rightAvail))
+            : Math.Min(maxWing, leftAvail);
+
+        // Левая шкала громкости (общий максимум L/R).
+        double step = wing / Ticks;
         if (s.ShowMeters && step >= 2)
         {
             for (int row = 0; row < 3; row++)
             {
                 int count = Ticks - row * 9;
-                double y = h / 2 - 11 + row * 8;
+                double y = h / 2 - 9.5 + row * 7;
                 for (int i = 0; i < count; i++)
                 {
-                    dc.DrawRectangle(i < _left * count ? Lit : Dim, null,
-                        new Rect(center - half - (i + 1) * step, y, step * 0.5, 6));
-                    dc.DrawRectangle(i < _right * count ? Lit : Dim, null,
-                        new Rect(center + half + i * step, y, step * 0.5, 6));
+                    dc.DrawRectangle(i < _level * count ? Lit : Dim, null,
+                        new Rect(center - half - (i + 1) * step, y, step * 0.5, 5));
                 }
             }
         }
 
-        // Спектр прячется первым, когда места мало.
-        double start = center + half + (s.ShowMeters ? Ticks * Math.Max(0, step) : 0) + 16;
-        double bar = Math.Min(8, (w - start - 8) / Bars);
-        if (!s.ShowSpectrum || bar < 3) return;
+        // Правый анализатор спектра: та же ширина, что и у индикатора громкости, симметрично от «МУР».
+        if (!canSpectrum) return;
+        double specWing = s.ShowMeters ? wing : Math.Min(maxWing, rightAvail);
+        double bar = specWing / Bars;
+        if (bar < 2.2) return;
+        double start = center + half;
+        double barW = Math.Max(1.5, bar - 1.5);
         for (int i = 0; i < Bars; i++)
         {
-            double height = Math.Max(2, _bars[i] * (h - 10));
-            dc.DrawRectangle(Blue, null, new Rect(start + i * bar, h - 5 - height, bar - 1.5, height));
+            double height = Math.Max(2, _bars[i] * (h - 8));
+            dc.DrawRectangle(Blue, null, new Rect(start + i * bar, h - 4 - height, barW, height));
         }
     }
 }

@@ -14,23 +14,32 @@ namespace MuroPlayer;
 /// </summary>
 public static class WindowChromeHelper
 {
-    private const double HeaderHeight = 34;
+    private const double HeaderHeight = 30;
 
     /// <summary>
     /// Оборачивает текущее содержимое окна в рамку и кастомный заголовок.
     /// Вызывать после задания Content и ResizeMode.
     /// </summary>
-    public static void Apply(Window window, bool allowMinimize)
+    public static void Apply(Window window, bool allowMinimize, bool closeOnEscape = false)
     {
         bool canResize = window.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip;
 
-        WindowChrome.SetWindowChrome(window, new WindowChrome
+        if (canResize)
         {
-            CaptionHeight = HeaderHeight,
-            ResizeBorderThickness = canResize ? new Thickness(6) : new Thickness(0),
-            GlassFrameThickness = new Thickness(0),
-            UseAeroCaptionButtons = false,
-        });
+            WindowChrome.SetWindowChrome(window, new WindowChrome
+            {
+                CaptionHeight = HeaderHeight,
+                ResizeBorderThickness = new Thickness(6),
+                GlassFrameThickness = new Thickness(0),
+                UseAeroCaptionButtons = false,
+            });
+        }
+        else
+        {
+            // Для окон фиксированного размера (в т.ч. SizeToContent) WindowStyle.None
+            // исключает артефакт Win32/WindowChrome с чёрной «тенью» справа и снизу.
+            window.WindowStyle = WindowStyle.None;
+        }
 
         var header = new Grid
         {
@@ -68,7 +77,7 @@ public static class WindowChromeHelper
                 ToolTip = "Свернуть",
                 Style = captionStyle,
             };
-            WindowChrome.SetIsHitTestVisibleInChrome(minBtn, true);
+            if (canResize) WindowChrome.SetIsHitTestVisibleInChrome(minBtn, true);
             minBtn.Click += (_, _) => window.WindowState = WindowState.Minimized;
             buttons.Children.Add(minBtn);
         }
@@ -79,16 +88,27 @@ public static class WindowChromeHelper
             ToolTip = "Закрыть",
             Style = closeStyle,
         };
-        WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
+        if (canResize) WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
         closeBtn.Click += (_, _) => window.Close();
         buttons.Children.Add(closeBtn);
 
         header.Children.Add(buttons);
 
+        if (!canResize)
+        {
+            header.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
+                if (IsInsideType<Button>(e.OriginalSource as DependencyObject)) return;
+                try { window.DragMove(); } catch { }
+            };
+        }
+
         var headerBorder = new Border
         {
             BorderBrush = ColorUtil.FrozenBrush(Color.FromRgb(0x2E, 0x36, 0x41)),
             BorderThickness = new Thickness(0, 0, 0, 1),
+            SnapsToDevicePixels = true,
             Child = header,
         };
         DockPanel.SetDock(headerBorder, Dock.Top);
@@ -107,6 +127,7 @@ public static class WindowChromeHelper
         {
             BorderBrush = ColorUtil.FrozenBrush(Color.FromRgb(0x2E, 0x36, 0x41)),
             BorderThickness = new Thickness(1),
+            SnapsToDevicePixels = true,
             Background = window.Background,
             Child = layout,
         };
@@ -126,30 +147,65 @@ public static class WindowChromeHelper
         window.PreviewMouseDown += (_, e) =>
         {
             if (Keyboard.FocusedElement is not TextBox) return;
-            if (IsInsideTextBox(e.OriginalSource as DependencyObject)) return;
+            if (IsInsideType<TextBox>(e.OriginalSource as DependencyObject)) return;
             Keyboard.ClearFocus();
             FocusManager.SetFocusedElement(window, null);
         };
 
-        // В немодальных окнах Enter/Esc внутри поля ввода тоже убирают фокус из TextBox.
+        // В немодальных окнах: Enter/Esc в поле ввода снимают фокус; Esc вне поля и списков закрывает окно (если включено).
         if (allowMinimize)
         {
             window.PreviewKeyDown += (_, e) =>
             {
-                if (Keyboard.FocusedElement is not TextBox) return;
-                if (e.Key is not (Key.Enter or Key.Escape)) return;
-                Keyboard.ClearFocus();
-                FocusManager.SetFocusedElement(window, null);
-                e.Handled = true;
+                if (e.Key == Key.Escape)
+                {
+                    if (IsOpenComboBox(Keyboard.FocusedElement as DependencyObject)) return;
+                    if (Keyboard.FocusedElement is TextBox)
+                    {
+                        Keyboard.ClearFocus();
+                        FocusManager.SetFocusedElement(window, null);
+                        e.Handled = true;
+                        return;
+                    }
+                    if (closeOnEscape && Keyboard.Modifiers == ModifierKeys.None)
+                    {
+                        window.Close();
+                        e.Handled = true;
+                    }
+                    return;
+                }
+
+                if (e.Key == Key.Enter && Keyboard.FocusedElement is TextBox)
+                {
+                    Keyboard.ClearFocus();
+                    FocusManager.SetFocusedElement(window, null);
+                    e.Handled = true;
+                }
             };
         }
     }
 
-    private static bool IsInsideTextBox(DependencyObject? source)
+    private static bool IsInsideType<T>(DependencyObject? source) where T : DependencyObject
     {
         while (source != null)
         {
-            if (source is TextBox) return true;
+            if (source is T) return true;
+            source = source is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(source)
+                : LogicalTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    private static bool IsOpenComboBox(DependencyObject? source)
+    {
+        if (source is ComboBoxItem item &&
+            ItemsControl.ItemsControlFromItemContainer(item) is ComboBox parentCb &&
+            parentCb.IsDropDownOpen)
+            return true;
+        while (source != null)
+        {
+            if (source is ComboBox cb && cb.IsDropDownOpen) return true;
             source = source is Visual or System.Windows.Media.Media3D.Visual3D
                 ? VisualTreeHelper.GetParent(source)
                 : LogicalTreeHelper.GetParent(source);

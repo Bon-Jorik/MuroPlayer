@@ -10,7 +10,7 @@ namespace MuroPlayer;
 /// <summary>Вертикальная вкладка слева, текст сверху вниз. Рисует себя сама: высота равна длине текста.</summary>
 public sealed class VerticalTab : FrameworkElement
 {
-    private const double Thickness = 32, Pad = 10;
+    private const double Thickness = 24, Pad = 9;
     private static readonly Brush Normal = ColorUtil.FrozenBrush(Color.FromRgb(0x9A, 0xA5, 0xB1));
     private static readonly Brush HoverBg = ColorUtil.FrozenBrush(Color.FromRgb(0x1E, 0x24, 0x2D));
     private static readonly Brush ActiveBg = ColorUtil.FrozenBrush(Color.FromRgb(0x23, 0x2A, 0x33));
@@ -56,11 +56,15 @@ public sealed class VerticalTab : FrameworkElement
 
     public event RoutedEventHandler? Click;
 
-    public VerticalTab() => SetResourceReference(CursorProperty, "HandCursor");
+    public VerticalTab()
+    {
+        SnapsToDevicePixels = true;
+        SetResourceReference(CursorProperty, "HandCursor");
+    }
 
     private FormattedText Format() =>
         new(_text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            TabTypeface, 15, (_isActive || IsMouseOver) ? Brushes.White : Normal,
+            TabTypeface, 12, (_isActive || IsMouseOver) ? Brushes.White : Normal,
             VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     protected override Size MeasureOverride(Size available) => new(Thickness, Math.Ceiling(Format().Width) + Pad * 2);

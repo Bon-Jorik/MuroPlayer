@@ -16,7 +16,7 @@ public partial class AudioSettingsWindow : Window
     public AudioSettingsWindow()
     {
         InitializeComponent();
-        WindowChromeHelper.Apply(this, allowMinimize: true);
+        WindowChromeHelper.Apply(this, allowMinimize: true, closeOnEscape: true);
 
         var s = AppSettings.Current;
         FadeInBox.Text = s.MainFadeInMs.ToString();
@@ -182,7 +182,7 @@ public partial class AudioSettingsWindow : Window
         var flags = new (string Title, bool On)[]
         {
             ("название", s.ShowTitle), ("надпись", s.ShowLogo), ("таймер", s.ShowTimer),
-            ("шкалы громкости", s.ShowMeters), ("анализатор", s.ShowSpectrum),
+            ("шкала громкости", s.ShowMeters), ("анализатор", s.ShowSpectrum),
         };
         _headerChecks = flags.Select(f => new CheckBox { Content = f.Title, IsChecked = f.On }).ToArray();
         Row(HeaderPanel, "Надпись по центру", _headerText);

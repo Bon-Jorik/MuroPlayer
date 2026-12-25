@@ -43,6 +43,7 @@ public partial class MainWindow
                 player.Position = player.StartPosition;
                 return player;
             });
+            RecordStreamStart(block.Id, stream == _extra ? StreamKind.Extra : StreamKind.Loop);
             Map.MarkPlayed(block.Id);
         }
         catch (Exception ex)

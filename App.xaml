@@ -2,6 +2,10 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
+        <!-- Цвета потоков (обновляются из AppSettings в MapControl.ApplyAppearance) -->
+        <SolidColorBrush x:Key="MainStreamBrush" Color="#5FB36A"/>
+        <SolidColorBrush x:Key="ExtraStreamBrush" Color="#4A90E2"/>
+        <SolidColorBrush x:Key="LoopStreamBrush" Color="#9B6BDF"/>
 
         <!-- Кнопка -->
         <Style TargetType="Button">
@@ -567,24 +571,87 @@
         <!-- Вкладка страницы -->
         <Style x:Key="TabItem" TargetType="ListBoxItem">
             <Setter Property="Foreground" Value="#E6E6E6"/>
-            <Setter Property="Padding" Value="14,7"/>
-            <Setter Property="Margin" Value="2,4"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="Margin" Value="2,3"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
                         <Border x:Name="bd" Background="#232A33" BorderBrush="#3A4452" BorderThickness="1"
-                                CornerRadius="0" Padding="{TemplateBinding Padding}">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse x:Name="playDot" Width="7" Height="7" Fill="#5FB36A"
-                                         Margin="0,0,6,0" VerticalAlignment="Center" Visibility="Collapsed"/>
-                                <ContentPresenter/>
-                            </StackPanel>
+                                CornerRadius="0">
+                            <DockPanel>
+                                <StackPanel x:Name="dotsPanel" DockPanel.Dock="Right" Orientation="Horizontal"
+                                            VerticalAlignment="Top" Margin="0,1,1,0" IsHitTestVisible="False"
+                                            Visibility="Collapsed">
+                                    <Ellipse x:Name="mainDot" Width="7" Height="7" Margin="2,0,0,0"
+                                             Fill="{DynamicResource MainStreamBrush}"
+                                             Stroke="#14171C" StrokeThickness="0.6" Visibility="Collapsed"/>
+                                    <Ellipse x:Name="extraDot" Width="7" Height="7" Margin="2,0,0,0"
+                                             Fill="{DynamicResource ExtraStreamBrush}"
+                                             Stroke="#14171C" StrokeThickness="0.6" Visibility="Collapsed"/>
+                                    <Ellipse x:Name="loopDot" Width="7" Height="7" Margin="2,0,0,0"
+                                             Fill="{DynamicResource LoopStreamBrush}"
+                                             Stroke="#14171C" StrokeThickness="0.6" Visibility="Collapsed"/>
+                                </StackPanel>
+                                <ContentPresenter x:Name="cp" Margin="{TemplateBinding Padding}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                <Setter TargetName="playDot" Property="Visibility" Value="Visible"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="#5FB36A"/>
-                                <Setter TargetName="bd" Property="Background" Value="#1E3327"/>
+                            <DataTrigger Binding="{Binding HasAnyPlaying}" Value="True">
+                                <Setter TargetName="dotsPanel" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="cp" Property="Margin" Value="12,0,5,0"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding HasMainPlaying}" Value="True">
+                                <Setter TargetName="mainDot" Property="Visibility" Value="Visible"/>
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="BlinkMain">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="mainDot"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="1.0" To="0.22" Duration="0:0:0.65"
+                                                             BeginTime="0:0:0" AutoReverse="True"
+                                                             RepeatBehavior="Forever"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="BlinkMain"/>
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding HasExtraPlaying}" Value="True">
+                                <Setter TargetName="extraDot" Property="Visibility" Value="Visible"/>
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="BlinkExtra">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="extraDot"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="1.0" To="0.22" Duration="0:0:0.65"
+                                                             BeginTime="0:0:0.22" AutoReverse="True"
+                                                             RepeatBehavior="Forever"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="BlinkExtra"/>
+                                </DataTrigger.ExitActions>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding HasLoopPlaying}" Value="True">
+                                <Setter TargetName="loopDot" Property="Visibility" Value="Visible"/>
+                                <DataTrigger.EnterActions>
+                                    <BeginStoryboard x:Name="BlinkLoop">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="loopDot"
+                                                             Storyboard.TargetProperty="Opacity"
+                                                             From="1.0" To="0.22" Duration="0:0:0.65"
+                                                             BeginTime="0:0:0.44" AutoReverse="True"
+                                                             RepeatBehavior="Forever"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </DataTrigger.EnterActions>
+                                <DataTrigger.ExitActions>
+                                    <StopStoryboard BeginStoryboardName="BlinkLoop"/>
+                                </DataTrigger.ExitActions>
                             </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="#2F3946"/>
@@ -594,6 +661,15 @@
                                 <Setter TargetName="bd" Property="BorderBrush" Value="#E08030"/>
                                 <Setter Property="Foreground" Value="White"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding LastPlayingKind}" Value="Main">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource MainStreamBrush}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding LastPlayingKind}" Value="Extra">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource ExtraStreamBrush}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding LastPlayingKind}" Value="Loop">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource LoopStreamBrush}"/>
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>

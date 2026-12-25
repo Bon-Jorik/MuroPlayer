@@ -27,6 +27,13 @@ public sealed partial class MapControl
         ExtraProgressBrush = MakeBrush(WithAlpha(extraColor, 0x78));
         LoopProgressBrush = MakeBrush(WithAlpha(loopColor, 0x78));
 
+        if (System.Windows.Application.Current is { } app)
+        {
+            app.Resources["MainStreamBrush"] = MakeBrush(mainColor);
+            app.Resources["ExtraStreamBrush"] = MakeBrush(extraColor);
+            app.Resources["LoopStreamBrush"] = MakeBrush(loopColor);
+        }
+
         _fontSize = Math.Clamp(s.BlockFontSize, 9, 28);
         _autoFitFont = s.AutoFitBlockFont;
         _maxFontSize = Math.Clamp(s.MaxBlockFontSize, 12, 64);

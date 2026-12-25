@@ -104,13 +104,14 @@ public sealed class HelpWindow : Window
             ("Репетиция: A, B, Home", "Переход на метку A, B или в начало; ← → ±1 с (с Shift ±5 с)"),
             ("Проекты: Проверить звуки", "Проверка наличия всех аудиофайлов на всех страницах проекта"),
             ("Проекты: Найти звуки…", "Автоматический поиск и перепривязка потерянных файлов по папке"),
-            ("Проекты: Собрать звуки", "Копирование звуков в папку проекта с относительными путями"));
+            ("Проекты: Собрать звуки", "Копирование звуков в папку проекта с относительными путями"),
+            ("Проекты: Импорт pp51…", "Импорт проектов a51PrankPlayer (.mpj51 с аудио или .pj51; также Drag & Drop)"));
 
         Content = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = stack,
         };
-        WindowChromeHelper.Apply(this, allowMinimize: true);
+        WindowChromeHelper.Apply(this, allowMinimize: true, closeOnEscape: true);
     }
 }

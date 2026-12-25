@@ -21,19 +21,45 @@ public partial class MainWindow : Window
 
     private sealed class PageEntry : INotifyPropertyChanged
     {
-        private bool _isPlaying;
+        private bool _hasMainPlaying;
+        private bool _hasExtraPlaying;
+        private bool _hasLoopPlaying;
+        private StreamKind? _lastPlayingKind;
         public SoundPage Page { get; }
         public string? Hotkey { get; }
-        public bool IsPlaying
+        public bool HasMainPlaying => _hasMainPlaying;
+        public bool HasExtraPlaying => _hasExtraPlaying;
+        public bool HasLoopPlaying => _hasLoopPlaying;
+        public bool HasAnyPlaying => _hasMainPlaying || _hasExtraPlaying || _hasLoopPlaying;
+        public StreamKind? LastPlayingKind => _lastPlayingKind;
+
+        public void SetPlayingStreams(bool main, bool extra, bool loop, StreamKind? lastKind)
         {
-            get => _isPlaying;
-            set
+            bool wasAny = HasAnyPlaying;
+            if (_hasMainPlaying != main)
             {
-                if (_isPlaying == value) return;
-                _isPlaying = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPlaying)));
+                _hasMainPlaying = main;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasMainPlaying)));
+            }
+            if (_hasExtraPlaying != extra)
+            {
+                _hasExtraPlaying = extra;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasExtraPlaying)));
+            }
+            if (_hasLoopPlaying != loop)
+            {
+                _hasLoopPlaying = loop;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasLoopPlaying)));
+            }
+            if (HasAnyPlaying != wasAny)
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasAnyPlaying)));
+            if (_lastPlayingKind != lastKind)
+            {
+                _lastPlayingKind = lastKind;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LastPlayingKind)));
             }
         }
+
         public PageEntry(SoundPage page, string? hotkey) { Page = page; Hotkey = hotkey; }
         public event PropertyChangedEventHandler? PropertyChanged;
         public override string ToString() => Hotkey != null ? $"[{Hotkey}] {Page.Name}" : Page.Name;
@@ -48,12 +74,20 @@ public partial class MainWindow : Window
     private readonly SoundCache _cache = new();
     private readonly StringBuilder _statusBuilder = new(160);
     private readonly List<PlayingInfo> _playingBuffer = new(8);
-    private readonly HashSet<Guid> _playingIds = new();
+    private readonly HashSet<Guid> _playingMainIds = new();
+    private readonly HashSet<Guid> _playingExtraIds = new();
+    private readonly HashSet<Guid> _playingLoopIds = new();
+    private readonly Dictionary<(Guid BlockId, StreamKind Kind), long> _streamStartSeq = new();
+    private long _playSeq;
+
+    private void RecordStreamStart(Guid blockId, StreamKind kind) =>
+        _streamStartSeq[(blockId, kind)] = ++_playSeq;
     private List<PageEntry> _pageEntries = new();
     private Point _dragStart;
     private PageEntry? _dragEntry;
     private bool _rehearsalPressed;
     private bool _rehearsalDragging;
+    private bool _rehearsalCancelled;
     private Point _rehearsalDragStart;
     private System.Windows.Controls.Primitives.Popup? _dragBadge;
     private Border? _dragBadgeBorder;
@@ -64,6 +98,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<ProjectInfo> _projects = Array.Empty<ProjectInfo>();
     private Project? _project;
     private bool _editMode;
+    private bool _importingPp51;
     private bool _initialized;
     private readonly EditHistory _history = new();
     private bool _refreshing;
@@ -161,10 +196,20 @@ public partial class MainWindow : Window
             EditModeButton.ClearValue(BackgroundProperty);
         ShowModePopup(on ? "РЕЖИМ РЕДАКТИРОВАНИЯ" : "РЕЖИМ ПЛЕЕРА");
         Map.ShowOrigin = on;
+        UpdateMapFrame();
         ShowTools(on);
         Map.TriggerOnPress = !on; // в плеере звук стартует сразу при нажатии
         UpdateButtons();
         UpdateHint();
+    }
+
+    private static readonly SolidColorBrush MapBorderNormal = ColorUtil.FrozenBrush(Color.FromRgb(0x2E, 0x36, 0x41));
+    private static readonly SolidColorBrush MapBorderEdit = ColorUtil.FrozenBrush(Color.FromRgb(0xD9, 0x70, 0x24));
+
+    private void UpdateMapFrame()
+    {
+        MapBorder.BorderBrush = _editMode ? MapBorderEdit : MapBorderNormal;
+        MapOriginCorner.Visibility = !_editMode && Map.IsAtOrigin ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateButtons()
@@ -177,6 +222,7 @@ public partial class MainWindow : Window
         AuditProjectButton.IsEnabled = hasProject;
         RelinkProjectButton.IsEnabled = _editMode && hasProject;
         CollectMediaButton.IsEnabled = _editMode && hasProject;
+        ImportPp51Button.IsEnabled = _editMode && !_importingPp51;
         AddPageButton.Visibility = _editMode ? Visibility.Visible : Visibility.Collapsed;
         AddPageButton.IsEnabled = _editMode && hasProject;
         _toolbar.IsEnabled = CurrentPage != null;
@@ -427,6 +473,59 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ImportPp51Button_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_editMode || _importingPp51) return;
+        var dlg = new OpenFileDialog
+        {
+            Title = "Импорт проекта a51PrankPlayer (pp51)",
+            Filter = "Проекты pp51|*.mpj51;*.pj51|Переносимые проекты (*.mpj51)|*.mpj51|Проекты (*.pj51)|*.pj51|Все файлы|*.*",
+            InitialDirectory = Directory.Exists(AppSettings.Current.LastDirectory) ? AppSettings.Current.LastDirectory : "",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+
+        AppSettings.Current.LastDirectory = Path.GetDirectoryName(dlg.FileName) ?? "";
+        _ = ImportPp51Async(dlg.FileName);
+    }
+
+    private async Task ImportPp51Async(string filePath)
+    {
+        if (_importingPp51) return;
+        if (!ConfirmLeaveProject()) return;
+
+        _importingPp51 = true;
+        UpdateButtons();
+        SetStatus("Импорт проекта pp51…");
+        var progress = new Progress<string>(SetStatus);
+
+        try
+        {
+            var result = await Task.Run(() => Pp51Importer.Import(filePath, ProjectStore.RootDirectory, progress));
+            RefreshProjectList();
+            OpenProject(result.ProjectFilePath);
+            UiSounds.Play(UiSoundKind.Save);
+
+            string details = result.IsPortableArchive
+                ? $"Распаковано аудиофайлов: {result.ExtractedAudioCount}" +
+                  (result.DeduplicatedAudioCount > 0 ? $" (повторов объединено: {result.DeduplicatedAudioCount})" : "") + "."
+                : "Обычный проект .pj51 не содержит аудиофайлов — если пути отличаются, нажмите «Найти звуки…».";
+
+            SetStatus($"Импортирован проект «{result.Project.Name}»: стр. {result.PageCount}, блоков {result.BlockCount}");
+            AppDialog.Show(this,
+                $"Проект «{result.Project.Name}» успешно импортирован.\n\nСтраниц: {result.PageCount}, блоков: {result.BlockCount}.\n{details}",
+                "Импорт pp51", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Не удалось импортировать проект pp51", ex);
+        }
+        finally
+        {
+            _importingPp51 = false;
+            UpdateButtons();
+        }
+    }
+
     private void NewProject()
     {
         if (!_editMode) return;
@@ -640,6 +739,7 @@ public partial class MainWindow : Window
         var page = CurrentPage;
         PageHeader.Text = page == null ? "" : $"{page.Name}: звуков {page.Blocks.Count}";
         Map.SetBlocks(page?.Blocks, page?.ViewX ?? 0, page?.ViewY ?? 0, page?.Zoom ?? 1.0);
+        UpdateMapFrame();
         PrepareCurrentPage();
     }
 
@@ -741,6 +841,7 @@ public partial class MainWindow : Window
             return;
         }
         _main.Play(block, player);
+        RecordStreamStart(block.Id, StreamKind.Main);
         Map.MarkPlayed(block.Id);
     }
 
@@ -815,6 +916,7 @@ public partial class MainWindow : Window
 
     private void OnMapViewChanged()
     {
+        UpdateMapFrame();
         var page = CurrentPage;
         if (page == null) return;
         // Положение карты запоминается в странице и сохраняется вместе с проектом, но не считается правкой.
@@ -835,7 +937,9 @@ public partial class MainWindow : Window
             Map.SetErrorIds(_cache.GetErrorIds());
         }
 
-        _playingIds.Clear();
+        _playingMainIds.Clear();
+        _playingExtraIds.Clear();
+        _playingLoopIds.Clear();
         if (_main.ActiveCount == 0 && _extra.Count == 0 && _loop.Count == 0)
         {
             Map.SetPlaying(Array.Empty<PlayingInfo>());
@@ -847,24 +951,53 @@ public partial class MainWindow : Window
             _playingBuffer.AddRange(_extra.Snapshot());
             _playingBuffer.AddRange(_loop.Snapshot());
             for (int i = 0; i < _playingBuffer.Count; i++)
-                _playingIds.Add(_playingBuffer[i].BlockId);
+            {
+                var info = _playingBuffer[i];
+                switch (info.Kind)
+                {
+                    case StreamKind.Main: _playingMainIds.Add(info.BlockId); break;
+                    case StreamKind.Extra: _playingExtraIds.Add(info.BlockId); break;
+                    case StreamKind.Loop: _playingLoopIds.Add(info.BlockId); break;
+                }
+            }
             Map.SetPlaying(_playingBuffer);
         }
 
-        // Подсветка вкладок страниц, на которых сейчас играет хотя бы один блок.
+        // Индикаторы потоков на вкладках страниц (основной / доп. / цикл) и цвет обводки по последнему запущенному потоку.
+        bool anyPlaying = _playingMainIds.Count > 0 || _playingExtraIds.Count > 0 || _playingLoopIds.Count > 0;
         for (int i = 0; i < _pageEntries.Count; i++)
         {
             var entry = _pageEntries[i];
-            bool pagePlaying = false;
-            if (_playingIds.Count > 0)
+            bool mainOn = false, extraOn = false, loopOn = false;
+            StreamKind? lastKind = null;
+            long bestSeq = -1;
+            if (anyPlaying)
             {
                 var blocks = entry.Page.Blocks;
                 for (int b = 0; b < blocks.Count; b++)
                 {
-                    if (_playingIds.Contains(blocks[b].Id)) { pagePlaying = true; break; }
+                    Guid id = blocks[b].Id;
+                    if (_playingMainIds.Contains(id))
+                    {
+                        mainOn = true;
+                        long seq = _streamStartSeq.GetValueOrDefault((id, StreamKind.Main));
+                        if (seq >= bestSeq) { bestSeq = seq; lastKind = StreamKind.Main; }
+                    }
+                    if (_playingExtraIds.Contains(id))
+                    {
+                        extraOn = true;
+                        long seq = _streamStartSeq.GetValueOrDefault((id, StreamKind.Extra));
+                        if (seq >= bestSeq) { bestSeq = seq; lastKind = StreamKind.Extra; }
+                    }
+                    if (_playingLoopIds.Contains(id))
+                    {
+                        loopOn = true;
+                        long seq = _streamStartSeq.GetValueOrDefault((id, StreamKind.Loop));
+                        if (seq >= bestSeq) { bestSeq = seq; lastKind = StreamKind.Loop; }
+                    }
                 }
             }
-            entry.IsPlaying = pagePlaying;
+            entry.SetPlayingStreams(mainOn, extraOn, loopOn, lastKind);
         }
 
         Map.TickPlayed();
@@ -1053,6 +1186,35 @@ public partial class MainWindow : Window
         AddFiles(CollectAudioFiles(new[] { dlg.FolderName }));
     }
 
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] items &&
+            items.Any(Pp51Importer.IsSupportedFile))
+        {
+            e.Effects = _editMode && !_importingPp51 ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+    }
+
+    private void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] items)
+            return;
+
+        string? ppFile = items.FirstOrDefault(Pp51Importer.IsSupportedFile);
+        if (ppFile == null) return;
+
+        e.Handled = true;
+        if (!_editMode)
+        {
+            SetStatus("Чтобы импортировать проект pp51, включите режим редактирования (P или ~).");
+            return;
+        }
+        _ = ImportPp51Async(ppFile);
+    }
+
     private void Content_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
@@ -1064,6 +1226,18 @@ public partial class MainWindow : Window
         e.Handled = true;
         if (!e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetData(DataFormats.FileDrop) is not string[] items)
             return;
+
+        string? ppFile = items.FirstOrDefault(Pp51Importer.IsSupportedFile);
+        if (ppFile != null)
+        {
+            if (!_editMode)
+            {
+                SetStatus("Чтобы импортировать проект pp51, включите режим редактирования (P или ~).");
+                return;
+            }
+            _ = ImportPp51Async(ppFile);
+            return;
+        }
 
         if (!_editMode || CurrentPage == null)
         {
@@ -1097,6 +1271,16 @@ public partial class MainWindow : Window
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (alt) return;
 
+        // Esc во время перетаскивания кнопки «Репетиция» отменяет выбор блока, не останавливая звук.
+        if ((_rehearsalDragging || _rehearsalPressed) && key == Key.Escape)
+        {
+            CancelRehearsalDrag();
+            _rehearsalCancelled = true;
+            SetStatus("Выбор блока для репетиции отменён");
+            e.Handled = true;
+            return;
+        }
+
         // Если открыт список проектов и фокус в нём — отдаём стрелки ↑↓ навигации по списку.
         if (ProjectsPanel.Visibility == Visibility.Visible && ProjectList.IsKeyboardFocusWithin &&
             mods == ModifierKeys.None && (key == Key.Up || key == Key.Down))
@@ -1109,6 +1293,20 @@ public partial class MainWindow : Window
         {
             if (!e.IsRepeat) SetEditMode(!_editMode);
             e.Handled = true;
+        }
+        else if (_editMode && mods == ModifierKeys.None && key == Key.Escape)
+        {
+            if (HasAnyPlayback)
+            {
+                StopEverything();
+                SetStatus("Остановлено мгновенно");
+                e.Handled = true;
+            }
+            else if (ProjectsPanel.Visibility == Visibility.Visible)
+            {
+                CloseProjectsPanel();
+                e.Handled = true;
+            }
         }
         else if (_editMode && ctrl && !shift && key == Key.Z)
         {
@@ -1129,13 +1327,13 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
         }
-        else if (_editMode && mods == ModifierKeys.None && key == Key.Space && (Map.IsMouseOver || _preview.IsPlaying))
+        else if (_editMode && mods == ModifierKeys.None && key == Key.Space && (Map.IsMouseOver || HasAnyPlayback))
         {
-            // Пробел в редакторе: звук под курсором, над пустым местом (или вне карты при игре) — стоп.
+            // Пробел в редакторе: звук под курсором (глушит прошлые потоки), над пустым местом — стоп всего.
             if (!e.IsRepeat)
             {
                 if (Map.UnderMouse is { } under) PreviewBlock(under);
-                else _preview.Stop();
+                else StopEverything();
             }
             e.Handled = true;
         }
@@ -1196,6 +1394,11 @@ public partial class MainWindow : Window
 
     private void RehearsalButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_rehearsalCancelled)
+        {
+            _rehearsalCancelled = false;
+            return;
+        }
         if (_rehearsal != null)
         {
             _rehearsal.Activate();
@@ -1208,6 +1411,7 @@ public partial class MainWindow : Window
 
     private void RehearsalButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        _rehearsalCancelled = false;
         _rehearsalPressed = true;
         _rehearsalDragging = false;
         _rehearsalDragStart = e.GetPosition(this);
@@ -1302,6 +1506,13 @@ public partial class MainWindow : Window
 
     private void RehearsalButton_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_rehearsalCancelled)
+        {
+            _rehearsalCancelled = false;
+            _rehearsalPressed = false;
+            e.Handled = true;
+            return;
+        }
         if (!_rehearsalDragging)
         {
             _rehearsalPressed = false;

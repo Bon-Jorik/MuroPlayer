@@ -13,14 +13,16 @@ namespace MuroPlayer;
 /// <summary>Своя верхняя строка окна, шкалы, таймер и уведомление о режиме.</summary>
 public partial class MainWindow
 {
+    private const double HeaderHeight = 30;
     private readonly HeaderView _header = new();
     private readonly TextBlock _uptimeText = new()
     {
-        FontSize = 17, FontStyle = FontStyles.Italic, FontWeight = FontWeights.Bold, Margin = new Thickness(12, 0, 12, 0),
+        Text = "0:00:00", Opacity = 0.55,
+        FontSize = 16, FontStyle = FontStyles.Italic, FontWeight = FontWeights.Bold, Margin = new Thickness(12, 0, 12, 0),
         Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0xC0, 0x20, 0xC8)), VerticalAlignment = VerticalAlignment.Center,
-        Background = Brushes.Transparent, ToolTip = "Время работы. ПКМ обнуляет.",
+        Background = Brushes.Transparent, ToolTip = "Таймер. ЛКМ — старт/пауза, ПКМ — сброс.",
     };
-    private readonly Stopwatch _uptime = Stopwatch.StartNew(), _meterClock = Stopwatch.StartNew();
+    private readonly Stopwatch _uptime = new(), _meterClock = Stopwatch.StartNew();
     private readonly float[] _fft = new float[512], _spectrum = new float[512];
     private Button? _maxButton;
 
@@ -29,13 +31,55 @@ public partial class MainWindow
         Title = "MuroPlayer";
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            CaptionHeight = 34, ResizeBorderThickness = new Thickness(6),
+            CaptionHeight = HeaderHeight, ResizeBorderThickness = new Thickness(6),
             GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false,
         });
 
-        var bar = new DockPanel { Height = 34, Background = ColorUtil.FrozenBrush(Color.FromRgb(0x14, 0x17, 0x1C)) };
+        var bar = new Grid { Height = HeaderHeight, Background = ColorUtil.FrozenBrush(Color.FromRgb(0x14, 0x17, 0x1C)) };
         var captionStyle = TryFindResource("CaptionButton") as Style;
         var closeStyle = TryFindResource("CloseCaptionButton") as Style;
+
+        _header.IsHitTestVisible = false;
+        _header.LeftInset = 26;
+        bar.Children.Add(_header);
+
+        var appIcon = new Image
+        {
+            Source = App.AppIcon,
+            Width = 18,
+            Height = 18,
+            Margin = new Thickness(8, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        RenderOptions.SetBitmapScalingMode(appIcon, BitmapScalingMode.HighQuality);
+        bar.Children.Add(appIcon);
+
+        var rightPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+
+        WindowChrome.SetIsHitTestVisibleInChrome(_uptimeText, true);
+        _uptimeText.SetResourceReference(CursorProperty, "HandCursor");
+        _uptimeText.MouseLeftButtonDown += (_, e) =>
+        {
+            if (_uptime.IsRunning) _uptime.Stop();
+            else _uptime.Start();
+            SyncUptimeVisual();
+            e.Handled = true;
+        };
+        _uptimeText.MouseLeftButtonUp += (_, e) => e.Handled = true;
+        _uptimeText.MouseRightButtonDown += (_, e) =>
+        {
+            _uptime.Reset();
+            SyncUptimeVisual();
+            e.Handled = true;
+        };
+        _uptimeText.MouseRightButtonUp += (_, e) => e.Handled = true;
+        rightPanel.Children.Add(_uptimeText);
 
         Button WindowButton(string glyph, string tip, Action action, Style? style)
         {
@@ -47,44 +91,41 @@ public partial class MainWindow
             };
             WindowChrome.SetIsHitTestVisibleInChrome(button, true);
             button.Click += (_, _) => action();
-            DockPanel.SetDock(button, Dock.Right);
-            bar.Children.Add(button);
+            rightPanel.Children.Add(button);
             return button;
         }
-        // Справа налево: закрыть, развернуть, свернуть.
-        WindowButton("\uE8BB", "Закрыть", Close, closeStyle);
+        // Слева направо: свернуть, развернуть, закрыть.
+        WindowButton("\uE921", "Свернуть", () => WindowState = WindowState.Minimized, captionStyle);
         _maxButton = WindowButton("\uE922", "Развернуть",
             () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized, captionStyle);
-        WindowButton("\uE921", "Свернуть", () => WindowState = WindowState.Minimized, captionStyle);
+        WindowButton("\uE8BB", "Закрыть", Close, closeStyle);
 
-        WindowChrome.SetIsHitTestVisibleInChrome(_uptimeText, true);
-        _uptimeText.MouseRightButtonDown += (_, e) => { _uptime.Restart(); e.Handled = true; };
-        _uptimeText.MouseRightButtonUp += (_, e) => e.Handled = true;
-        DockPanel.SetDock(_uptimeText, Dock.Right);
-        bar.Children.Add(_uptimeText);
-
-        var appIcon = new Image
+        rightPanel.SizeChanged += (_, _) =>
         {
-            Source = App.AppIcon,
-            Width = 20,
-            Height = 20,
-            Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
+            _header.RightInset = rightPanel.ActualWidth + 8;
+            _header.InvalidateVisual();
         };
-        RenderOptions.SetBitmapScalingMode(appIcon, BitmapScalingMode.HighQuality);
-        DockPanel.SetDock(appIcon, Dock.Left);
-        bar.Children.Add(appIcon);
+        bar.Children.Add(rightPanel);
 
-        bar.Children.Add(_header);
+        var headerBorder = new Border
+        {
+            BorderBrush = ColorUtil.FrozenBrush(Color.FromRgb(0x2E, 0x36, 0x41)),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            SnapsToDevicePixels = true,
+            Child = bar,
+        };
 
-        var root = (Grid)Content;
-        Grid.SetRow(bar, 0);
-        root.Children.Add(bar);
+        Grid.SetRow(headerBorder, 0);
+        RootGrid.Children.Add(headerBorder);
 
         void SyncWindowChromeState()
         {
             bool max = WindowState == WindowState.Maximized;
-            root.Margin = max ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);
+            OuterFrame.Margin = max ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);
+            var border = max ? new Thickness(0) : new Thickness(1);
+            OuterFrame.BorderThickness = border;
+            MidFrame.BorderThickness = border;
+            InnerFrame.BorderThickness = border;
             if (_maxButton != null)
             {
                 _maxButton.Content = max ? "\uE923" : "\uE922";
@@ -103,14 +144,20 @@ public partial class MainWindow
         NowPlayingText.MaxWidth = 620;
     }
 
+    private void SyncUptimeVisual()
+    {
+        var up = _uptime.Elapsed;
+        string time = $"{(int)up.TotalHours}:{up.Minutes:00}:{up.Seconds:00}";
+        if (_uptimeText.Text != time) _uptimeText.Text = time;
+        _uptimeText.Opacity = _uptime.IsRunning ? 1.0 : 0.55;
+    }
+
     private void UpdateHeader()
     {
         if (_meterClock.ElapsedMilliseconds < 33) return;
         _meterClock.Restart();
 
-        var up = _uptime.Elapsed;
-        string time = $"{(int)up.TotalHours}:{up.Minutes:00}:{up.Seconds:00}";
-        if (_uptimeText.Text != time) _uptimeText.Text = time;
+        SyncUptimeVisual();
 
         var s = AppSettings.Current;
         if (!s.ShowMeters && !s.ShowSpectrum) return;

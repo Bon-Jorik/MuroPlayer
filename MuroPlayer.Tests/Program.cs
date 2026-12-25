@@ -116,8 +116,41 @@ internal static class Program
         if (!condition) throw new Exception(message);
     }
 
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--verify-pp51")
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "MuroPlayer_VerifyPp51_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var res = Pp51Importer.Import(args[1], tmp);
+                sw.Stop();
+                var loaded = ProjectStore.Load(res.ProjectFilePath, out _);
+                var (_, missing) = ProjectStore.AuditFiles(loaded);
+                Console.WriteLine($"OK in {sw.ElapsedMilliseconds} ms: \"{loaded.Name}\", pages={res.PageCount}, blocks={res.BlockCount}, extracted={res.ExtractedAudioCount}, dedup={res.DeduplicatedAudioCount}, missing={missing.Count}");
+                int totalOverlaps = 0;
+                foreach (var p in loaded.Pages)
+                {
+                    int overlaps = 0;
+                    for (int i = 0; i < p.Blocks.Count; i++)
+                        for (int j = i + 1; j < p.Blocks.Count; j++)
+                        {
+                            var a = p.Blocks[i]; var b = p.Blocks[j];
+                            if (a.X < b.X + b.Width && a.X + a.Width > b.X && a.Y < b.Y + b.Height && a.Y + a.Height > b.Y)
+                                overlaps++;
+                        }
+                    totalOverlaps += overlaps;
+                    Console.WriteLine($"  Page \"{p.Name}\": {p.Blocks.Count} blocks, colored={p.Blocks.Count(b => b.Color.Length > 0)}, trimmed={p.Blocks.Count(b => b.StartMs > 0 || b.EndMs > 0)}, faded={p.Blocks.Count(b => b.FadeInMs != null)}, overlaps={overlaps}");
+                }
+                return missing.Count == 0 && totalOverlaps == 0 ? 0 : 2;
+            }
+            finally
+            {
+                try { Directory.Delete(tmp, recursive: true); } catch { }
+            }
+        }
+
         Test("MainStream: Play sets volume, gain, speed and fade", () =>
         {
             var stream = new MainStream { DefaultFadeInMs = 150 };
@@ -382,6 +415,126 @@ internal static class Program
                 Assert(wav.Length > 44, $"WAV too short for {kind}");
                 Assert(wav[0] == 'R' && wav[1] == 'I' && wav[2] == 'F' && wav[3] == 'F', $"Invalid RIFF header for {kind}");
                 Assert(wav[8] == 'W' && wav[9] == 'A' && wav[10] == 'V' && wav[11] == 'E', $"Invalid WAVE header for {kind}");
+            }
+        });
+
+        Test("Pp51Importer: parses .mpj51 & .pj51, BGR colors, trims/fades, grid & deduplicates audio", () =>
+        {
+            Assert(Pp51Importer.ColorRefToHex(0) == "", "0 colorRef should be default empty");
+            Assert(Pp51Importer.ColorRefToHex(0x001E5A82) == "#825A1E", $"Expected #825A1E, got {Pp51Importer.ColorRefToHex(0x001E5A82)}");
+            Assert(Pp51Importer.ColorRefToHex(0x0078283C) == "#3C2878", $"Expected #3C2878, got {Pp51Importer.ColorRefToHex(0x0078283C)}");
+
+            static byte[] BuildChunk(uint type, byte[] payload)
+            {
+                using var ms = new MemoryStream();
+                using var bw = new BinaryWriter(ms);
+                bw.Write((uint)0x1001464D);
+                bw.Write((uint)0);
+                bw.Write((uint)(payload.Length + 4));
+                bw.Write((uint)0);
+                bw.Write(type);
+                bw.Write(payload);
+                while (ms.Length % 16 != 0) bw.Write((byte)0);
+                return ms.ToArray();
+            }
+
+            static byte[] BuildTag(ushort tag, byte[] data)
+            {
+                using var ms = new MemoryStream();
+                using var bw = new BinaryWriter(ms);
+                bw.Write(tag);
+                bw.Write((uint)data.Length);
+                bw.Write(data);
+                return ms.ToArray();
+            }
+
+            static byte[] BuildMfx3(ushort kind, params byte[][] chunks)
+            {
+                using var ms = new MemoryStream();
+                using var bw = new BinaryWriter(ms);
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("MFX3"));
+                bw.Write((ushort)2);
+                bw.Write(kind);
+                bw.Write((uint)chunks.Length);
+                bw.Write(new byte[64 - 12]);
+                foreach (var c in chunks) bw.Write(c);
+                return ms.ToArray();
+            }
+
+            static byte[] BuildBlock(int x1, int y1, int x2, int y2, uint colorRef, string name, string path, int startMs, int endMs, int fadeInMs)
+            {
+                using var ms = new MemoryStream();
+                using var bw = new BinaryWriter(ms);
+                bw.Write(2); bw.Write(x1); bw.Write(y1); bw.Write(x2); bw.Write(y2); bw.Write(colorRef);
+                byte[] nb = System.Text.Encoding.Unicode.GetBytes(name + "\0");
+                bw.Write(nb.Length); bw.Write(nb);
+                byte[] pb = System.Text.Encoding.Unicode.GetBytes(path + "\0");
+                bw.Write(pb.Length); bw.Write(pb);
+                bw.Write(startMs); bw.Write(endMs); bw.Write(fadeInMs);
+                return ms.ToArray();
+            }
+
+            byte[] metaPayload = BuildTag(1, System.Text.Encoding.Unicode.GetBytes("ТестКонцерт\0"));
+            byte[] pagePayload;
+            using (var pms = new MemoryStream())
+            {
+                pms.Write(BuildTag(5, System.Text.Encoding.Unicode.GetBytes("Стр 1\0")));
+                pms.Write(BuildTag(0x65, BuildBlock(14, 28, 154, 70, 0x001E5A82, "Фанфары", @"\Downloads\fanfare.mp3", 1500, 36000, 2000)));
+                pms.Write(BuildTag(0x65, BuildBlock(154, 28, 294, 70, 0, "Фанфары повтор", @"\Downloads\fanfare.mp3", 0, 0, 0)));
+                pagePayload = pms.ToArray();
+            }
+
+            byte[] pj51 = BuildMfx3(5, BuildChunk(0xAAE5F7B2, metaPayload), BuildChunk(0xAA2EBB21, pagePayload));
+            byte[] fakeAudio = UiSounds.SynthesizeWav(UiSoundKind.Click);
+
+            byte[] BuildAudioChunk(int bIdx, int pIdx, byte[] audio)
+            {
+                using var ams = new MemoryStream();
+                ams.Write(BuildTag(1, BitConverter.GetBytes(bIdx)));
+                ams.Write(BuildTag(2, BitConverter.GetBytes(pIdx)));
+                ams.Write(BuildTag(0x0A, audio));
+                return BuildChunk(0xB4E1E486, ams.ToArray());
+            }
+
+            byte[] mpj51 = BuildMfx3(9,
+                BuildChunk(0x6CBDF8D0, BuildTag(0x32, pj51)),
+                BuildAudioChunk(0, 0, fakeAudio),
+                BuildAudioChunk(1, 0, fakeAudio));
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "MuroPlayer_Pp51Test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string mpjPath = Path.Combine(tempDir, "sample.mpj51");
+                string pjPath = Path.Combine(tempDir, "standalone.pj51");
+                string projRoot = Path.Combine(tempDir, "PROJECT");
+                File.WriteAllBytes(mpjPath, mpj51);
+                File.WriteAllBytes(pjPath, pj51);
+
+                var res = Pp51Importer.Import(mpjPath, projRoot);
+                Assert(res.IsPortableArchive, "Should detect portable .mpj51");
+                Assert(res.Project.Name == "ТестКонцерт", $"Project name mismatch: {res.Project.Name}");
+                Assert(res.PageCount == 1 && res.BlockCount == 2, $"Counts mismatch: {res.PageCount}/{res.BlockCount}");
+                Assert(res.ExtractedAudioCount == 1 && res.DeduplicatedAudioCount == 1,
+                    $"Dedup mismatch: ext={res.ExtractedAudioCount}, dup={res.DeduplicatedAudioCount}");
+
+                var b0 = res.Project.Pages[0].Blocks[0];
+                var b1 = res.Project.Pages[0].Blocks[1];
+                Assert(b0.X == 1 && b0.Y == 2 && b0.Width == 10 && b0.Height == 3, $"Grid rect mismatch: {b0.X},{b0.Y},{b0.Width}x{b0.Height}");
+                Assert(b1.X == 11 && b1.Y == 2, $"Touching block should align cleanly without overlap: {b1.X},{b1.Y}");
+                Assert(b0.Color == "#825A1E", $"Color mismatch: {b0.Color}");
+                Assert(b0.StartMs == 1500 && b0.EndMs == 36000 && b0.FadeInMs == 2000, $"Trim/fade mismatch");
+                Assert(b1.FadeInMs == null, "Zero fadeIn should map to null");
+                Assert(File.Exists(b0.FilePath) && b0.FilePath == b1.FilePath, "Deduplicated blocks should share extracted audio file");
+
+                // Проверка импорта обычного .pj51 + уникального имени при совпадении
+                var resPj = Pp51Importer.Import(pjPath, projRoot);
+                Assert(!resPj.IsPortableArchive, "Should detect standalone .pj51");
+                Assert(resPj.Project.Name == "ТестКонцерт (2)", $"Expected unique name, got {resPj.Project.Name}");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
         });
 

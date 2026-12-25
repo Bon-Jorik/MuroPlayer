@@ -18,8 +18,15 @@ public partial class MainWindow
         RefreshBlocks();
     }
 
+    private bool HasAnyPlayback =>
+        _main.ActiveCount > 0 || _extra.Count > 0 || _loop.Count > 0 || _preview.IsPlaying;
+
     private void PreviewBlock(SoundBlock block)
     {
+        // При запуске превью в редакторе останавливаем потоки плеера, чтобы звуки не накладывались.
+        _main.HardStopAll();
+        _extra.HardStopAll();
+        _loop.HardStopAll();
         string? error = _preview.Play(block.FilePath, block.StartMs, block.EndMs,
             block.FadeInMs ?? AppSettings.Current.MainFadeInMs, blockVolume: block.Volume);
         if (error != null) SetStatus($"Не удалось запустить «{block.Name}»: {error}");

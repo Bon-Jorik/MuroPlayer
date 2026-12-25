@@ -81,7 +81,7 @@ public sealed class EffectsWindow : Window
         root.Children.Add(_params);
         Row(("Применить", () => { _applied = true; Close(); }), ("Отмена", Close));
         Content = root;
-        WindowChromeHelper.Apply(this, allowMinimize: true);
+        WindowChromeHelper.Apply(this, allowMinimize: true, closeOnEscape: true);
 
         _stream.SelectionChanged += (_, _) => Refresh(0);
         _list.SelectionChanged += (_, _) => ShowParams();

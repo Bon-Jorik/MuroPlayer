@@ -69,7 +69,9 @@ public partial class MainWindow
 
     private void UpdateSaveButtonVisibility()
     {
-        SaveButton.Visibility = _editMode || _project is { IsDirty: true } ? Visibility.Visible : Visibility.Collapsed;
+        var vis = _editMode ? Visibility.Visible : Visibility.Collapsed;
+        SaveButton.Visibility = vis;
+        AppTools.Visibility = vis;
     }
 
     private void ShowTools(bool editing)
@@ -83,12 +85,18 @@ public partial class MainWindow
         }
     }
 
+    private void CloseProjectsPanel()
+    {
+        if (ProjectsPanel.Visibility != Visibility.Visible) return;
+        ProjectsPanel.Visibility = Visibility.Collapsed;
+        ProjectsTab.IsActive = false;
+    }
+
     private void ProjectsTab_Click(object sender, RoutedEventArgs e)
     {
         if (ProjectsPanel.Visibility == Visibility.Visible)
         {
-            ProjectsPanel.Visibility = Visibility.Collapsed;
-            ProjectsTab.IsActive = false;
+            CloseProjectsPanel();
             return;
         }
         ProjectsPanel.Visibility = Visibility.Visible;

@@ -19,7 +19,6 @@ public sealed partial class MapControl : FrameworkElement
 {
     /// <summary>Размер одной клетки сетки в пикселях при масштабе 1.</summary>
     public const double Cell = 14;
-    private const double MapMargin = 16;
     private const double MinZoom = 0.4;
     private const double MaxZoom = 2.5;
 
@@ -54,7 +53,6 @@ public sealed partial class MapControl : FrameworkElement
     private static readonly Pen ErrorPen = MakePen(Color.FromRgb(0xD6, 0x45, 0x45), 1.5);
     private static readonly Pen BorderPen = MakePen(Color.FromRgb(0x3A, 0x44, 0x52));
     private static Pen GridPen = MakePen(Color.FromRgb(0x1A, 0x20, 0x28));
-    private static readonly Pen CrossPen = MakePen(Color.FromRgb(0xC0, 0x60, 0x1A), 1.5);
     private static Pen PlayPen = MakePen(Color.FromRgb(0x5F, 0xB3, 0x6A), 2);
     private static Pen ExtraPen = MakePen(Color.FromRgb(0x4A, 0x90, 0xE2), 2);
     private static Pen LoopPen = MakePen(Color.FromRgb(0x9B, 0x6B, 0xDF), 2);
@@ -103,6 +101,7 @@ public sealed partial class MapControl : FrameworkElement
     public double ViewX => _viewX;
     public double ViewY => _viewY;
     public double Zoom => _zoom;
+    public bool IsAtOrigin => Math.Abs(_viewX) < 0.5 && Math.Abs(_viewY) < 0.5;
     public bool HasPlayedMarks => _played.Count > 0;
 
     /// <summary>Подсветка целевого блока при перетаскивании кнопки «Репетиция».</summary>
@@ -356,11 +355,6 @@ public sealed partial class MapControl : FrameworkElement
             if (x >= 0) dc.DrawLine(GridPen, new Point(x, top), new Point(x, h));
         for (double y = oy; y < h; y += stride)
             if (y >= 0) dc.DrawLine(GridPen, new Point(left, y), new Point(w, y));
-
-        // Нулевая точка: перекрестие
-        if (!_showOrigin) return;
-        if (ox >= -1 && ox <= w) dc.DrawLine(CrossPen, new Point(ox, 0), new Point(ox, h));
-        if (oy >= -1 && oy <= h) dc.DrawLine(CrossPen, new Point(0, oy), new Point(w, oy));
     }
 
     private Rect ScreenRect(SoundBlock block, double ox, double oy) =>
@@ -467,7 +461,7 @@ public sealed partial class MapControl : FrameworkElement
         dc.DrawRectangle(BgBrush, null, new Rect(0, 0, w, h));
         if (w < 2 || h < 2) return;
 
-        double ox = MapMargin + _viewX, oy = MapMargin + _viewY;
+        double ox = _viewX, oy = _viewY;
 
         DrawGrid(dc, w, h, ox, oy);
 
@@ -491,8 +485,8 @@ public sealed partial class MapControl : FrameworkElement
 
     private SoundBlock? BlockAt(Point p)
     {
-        double gx = (p.X - MapMargin - _viewX) / (_zoom * Cell);
-        double gy = (p.Y - MapMargin - _viewY) / (_zoom * Cell);
+        double gx = (p.X - _viewX) / (_zoom * Cell);
+        double gy = (p.Y - _viewY) / (_zoom * Cell);
 
         for (int i = _blocks.Count - 1; i >= 0; i--)
         {
@@ -637,11 +631,11 @@ public sealed partial class MapControl : FrameworkElement
             if (next == old) return;
 
             // Точка мира под курсором остаётся на месте. _world не перестраиваем: масштаб задаётся трансформом.
-            double worldX = (p.X - MapMargin - _viewX) / old;
-            double worldY = (p.Y - MapMargin - _viewY) / old;
+            double worldX = (p.X - _viewX) / old;
+            double worldY = (p.Y - _viewY) / old;
             _zoom = next;
-            _viewX = p.X - MapMargin - worldX * next;
-            _viewY = p.Y - MapMargin - worldY * next;
+            _viewX = p.X - worldX * next;
+            _viewY = p.Y - worldY * next;
         }
         else if ((mods & ModifierKeys.Shift) != 0)
         {

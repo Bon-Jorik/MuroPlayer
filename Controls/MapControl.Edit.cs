@@ -98,7 +98,7 @@ public sealed partial class MapControl
         InvalidateVisual();
     }
 
-    private Point ToWorld(Point p) => new((p.X - MapMargin - _viewX) / _zoom, (p.Y - MapMargin - _viewY) / _zoom);
+    private Point ToWorld(Point p) => new((p.X - _viewX) / _zoom, (p.Y - _viewY) / _zoom);
 
     private bool OnCorner(SoundBlock b, Point world)
     {

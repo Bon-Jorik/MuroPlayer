@@ -6,9 +6,13 @@
         Title="MuroPlayer" Width="1100" Height="700" MinWidth="820" MinHeight="520"
         Icon="pack://application:,,,/Assets/app.ico"
         Background="#14171C" WindowStartupLocation="CenterScreen"
+        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop"
         PreviewKeyDown="Window_PreviewKeyDown"
         Closing="Window_Closing">
-    <Grid TextElement.Foreground="#E6E6E6">
+    <Border x:Name="OuterFrame" BorderBrush="#1D222A" BorderThickness="1" SnapsToDevicePixels="True">
+        <Border x:Name="MidFrame" BorderBrush="#2B323E" BorderThickness="1" SnapsToDevicePixels="True">
+            <Border x:Name="InnerFrame" BorderBrush="#3A4452" BorderThickness="1" SnapsToDevicePixels="True">
+                <Grid x:Name="RootGrid" TextElement.Foreground="#E6E6E6">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -18,10 +22,10 @@
 
         <!-- Страницы проекта -->
         <DockPanel Grid.Row="1" Background="#14171C">
-            <Button x:Name="EditModeButton" DockPanel.Dock="Left" Content="P" Width="32" Height="32" Padding="0" Margin="0"
-                    FontSize="18" FontWeight="Bold" Focusable="False" ToolTip="Режим редактирования (P или ~)"
+            <Button x:Name="EditModeButton" DockPanel.Dock="Left" Content="P" Width="24" Height="24" Padding="0" Margin="0,3,2,3"
+                    FontSize="14" FontWeight="Bold" Focusable="False" ToolTip="Режим редактирования (P или ~)"
                     Click="EditModeButton_Click"/>
-            <Button x:Name="RehearsalButton" DockPanel.Dock="Right" Content="Репетиция"
+            <Button x:Name="RehearsalButton" DockPanel.Dock="Right" Content="Репетиция" Height="24" Padding="10,0" Margin="2,3,5,3"
                     ToolTip="Окно репетиции. Клик — открыть, перетащите на блок — открыть этот звук"
                     Click="RehearsalButton_Click"
                     PreviewMouseLeftButtonDown="RehearsalButton_PreviewMouseLeftButtonDown"
@@ -29,11 +33,11 @@
                     PreviewMouseLeftButtonUp="RehearsalButton_PreviewMouseLeftButtonUp"
                     LostMouseCapture="RehearsalButton_LostMouseCapture"
                     Focusable="False"/>
-            <Button x:Name="ResetPlayedButton" DockPanel.Dock="Right" Content="Сброс отметок"
+            <Button x:Name="ResetPlayedButton" DockPanel.Dock="Right" Content="Сброс отметок" Height="24" Padding="10,0" Margin="2,3"
                     ToolTip="Снять затемнение с уже сыгранных блоков (Ctrl+R)"
                     Click="ResetPlayedButton_Click" Focusable="False" IsEnabled="False"/>
-            <Button x:Name="AddPageButton" DockPanel.Dock="Right" Content="+ Страница" Click="NewPage_Click"/>
-            <ListBox x:Name="PageTabs" Background="#14171C" BorderThickness="0"
+            <Button x:Name="AddPageButton" DockPanel.Dock="Right" Content="+ Страница" Height="24" Padding="10,0" Margin="2,3" Click="NewPage_Click"/>
+            <ListBox x:Name="PageTabs" Background="#14171C" BorderThickness="0" Padding="0"
                      ItemContainerStyle="{StaticResource TabItem}"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
                      ScrollViewer.VerticalScrollBarVisibility="Disabled"
@@ -45,6 +49,15 @@
                      Drop="PageTabs_Drop"
                      PreviewMouseRightButtonDown="PageTabs_PreviewMouseRightButtonDown"
                      ContextMenuOpening="PageTabs_ContextMenuOpening">
+                <ListBox.Template>
+                    <ControlTemplate TargetType="ListBox">
+                        <ScrollViewer Focusable="False" Padding="0"
+                                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </ListBox.Template>
                 <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Orientation="Horizontal"/>
@@ -68,21 +81,24 @@
         <!-- Рабочая область -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="32"/>
+                <ColumnDefinition Width="24"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <StackPanel x:Name="AppTools" Grid.Column="2" Margin="0,8,6,8">
-                <Button x:Name="SaveButton" Content="&#xE74E;" FontFamily="Segoe MDL2 Assets" FontSize="16" ToolTip="Сохранить (Ctrl+S)" Click="SaveButton_Click" Focusable="False"/>
+            <StackPanel x:Name="AppTools" Grid.Column="2" Margin="0,5,5,5">
+                <Button x:Name="SaveButton" Content="&#xE74E;" FontFamily="Segoe MDL2 Assets" FontSize="16" Margin="0" ToolTip="Сохранить (Ctrl+S)" Click="SaveButton_Click" Focusable="False"/>
             </StackPanel>
 
             <!-- Вертикальные вкладки слева -->
-            <StackPanel Grid.Column="0">
-                <local:VerticalTab x:Name="EffectsTab" Text="ЭФФЕКТЫ" Click="EffectsTab_Click" Margin="0,8,0,0"/>
-                <local:VerticalTab x:Name="ProjectsTab" Text="ПРОЕКТЫ" Click="ProjectsTab_Click" Margin="0,8,0,0"/>
-                <local:VerticalTab x:Name="AudioButton" Text="НАСТРОЙКИ" Click="AudioButton_Click" Margin="0,8,0,0"/>
-                <local:VerticalTab x:Name="HelpTab" Text="ПОМОЩЬ" Click="HelpTab_Click" Margin="0,8,0,0"/>
+            <StackPanel Grid.Column="0" Margin="0,4,0,0">
+                <local:VerticalTab x:Name="EffectsTab" Text="ЭФФЕКТЫ" Click="EffectsTab_Click"/>
+                <Border Height="1" Background="#2E3641" Margin="4,4" SnapsToDevicePixels="True"/>
+                <local:VerticalTab x:Name="ProjectsTab" Text="ПРОЕКТЫ" Click="ProjectsTab_Click"/>
+                <Border Height="1" Background="#2E3641" Margin="4,4" SnapsToDevicePixels="True"/>
+                <local:VerticalTab x:Name="AudioButton" Text="НАСТРОЙКИ" Click="AudioButton_Click"/>
+                <Border Height="1" Background="#2E3641" Margin="4,4" SnapsToDevicePixels="True"/>
+                <local:VerticalTab x:Name="HelpTab" Text="ПОМОЩЬ" Click="HelpTab_Click"/>
             </StackPanel>
 
             <!-- Панель проектов: выезжает поверх карты -->
@@ -107,6 +123,9 @@
                             <Button x:Name="CollectMediaButton" Content="Собрать звуки"
                                     ToolTip="Скопировать звуки в папку рядом с проектом для переноса на другой ПК"
                                     Click="CollectMediaButton_Click"/>
+                            <Button x:Name="ImportPp51Button" Content="Импорт pp51…"
+                                    ToolTip="Импортировать проект из a51PrankPlayer (.mpj51 с аудио или .pj51)"
+                                    Click="ImportPp51Button_Click"/>
                         </WrapPanel>
                     </StackPanel>
                     <ListBox x:Name="ProjectList" Background="#1B2028" BorderBrush="#2E3641"
@@ -115,25 +134,32 @@
                 </DockPanel>
             </Border>
 
-            <Grid Grid.Column="1" Margin="0,8,8,8">
-                <ctl:MapControl x:Name="Map" AllowDrop="True" DragOver="Content_DragOver" Drop="Content_Drop"/>
-                <Border x:Name="DeviceWarningBanner" Panel.ZIndex="8"
-                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0"
-                        Background="#3B1A1A" BorderBrush="#D64545" BorderThickness="1.5"
-                        CornerRadius="0" Padding="14,8" Visibility="Collapsed">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="DeviceWarningText" VerticalAlignment="Center" Foreground="#FFD6D6"
-                                   FontWeight="SemiBold" Margin="0,0,12,0"
-                                   Text="Выберите устройство вывода в «Настройки»"/>
-                        <Button Content="Переподключить" Click="ReconnectDevice_Click" Padding="10,4"/>
-                        <Button Content="Настройки…" Click="AudioButton_Click" Padding="10,4"/>
-                    </StackPanel>
+            <Grid Grid.Column="1" Margin="0,0,5,0">
+                <Border x:Name="MapBorder" BorderBrush="#2E3641" BorderThickness="1" SnapsToDevicePixels="True">
+                    <Grid>
+                        <ctl:MapControl x:Name="Map" AllowDrop="True" DragOver="Content_DragOver" Drop="Content_Drop"/>
+                        <Border x:Name="DeviceWarningBanner" Panel.ZIndex="8"
+                                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0"
+                                Background="#3B1A1A" BorderBrush="#D64545" BorderThickness="1.5"
+                                CornerRadius="0" Padding="14,8" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="DeviceWarningText" VerticalAlignment="Center" Foreground="#FFD6D6"
+                                           FontWeight="SemiBold" Margin="0,0,12,0"
+                                           Text="Выберите устройство вывода в «Настройки»"/>
+                                <Button Content="Переподключить" Click="ReconnectDevice_Click" Padding="10,4"/>
+                                <Button Content="Настройки…" Click="AudioButton_Click" Padding="10,4"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                 </Border>
+                <Border x:Name="MapOriginCorner" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        Width="11" Height="11" BorderBrush="#D97024" BorderThickness="2,2,0,0"
+                        IsHitTestVisible="False" SnapsToDevicePixels="True" Panel.ZIndex="9"/>
             </Grid>
         </Grid>
 
         <!-- Строка состояния -->
-        <Border Grid.Row="3" Background="#1B2028" BorderBrush="#2E3641" BorderThickness="0,1,0,0" Padding="10,5">
+        <Border Grid.Row="3" Background="#1B2028" BorderThickness="0" Padding="10,5">
             <DockPanel>
                 <TextBlock x:Name="NowPlayingText" DockPanel.Dock="Right" Foreground="#E6E6E6"
                            FontFamily="Consolas" Margin="16,0,0,0"/>
@@ -143,5 +169,8 @@
                 <TextBlock x:Name="StatusText" Foreground="#9AA5B1" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Border>
-    </Grid>
+                </Grid>
+            </Border>
+        </Border>
+    </Border>
 </Window>
