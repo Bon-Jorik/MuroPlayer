@@ -106,6 +106,7 @@ public partial class MainWindow : Window
     private RehearsalWindow? _rehearsal;
     private AudioSettingsWindow? _audio;
     private HelpWindow? _help;
+    private AboutWindow? _about;
 
     public MainWindow()
     {
@@ -1583,6 +1584,18 @@ public partial class MainWindow : Window
         if (entries.Count > 0)
             PageTabs.SelectedIndex = Math.Clamp(selected, 0, entries.Count - 1);
         _refreshing = false;
+    }
+
+    private void OpenAboutWindow()
+    {
+        if (_about != null)
+        {
+            _about.Activate();
+            return;
+        }
+        _about = new AboutWindow { Owner = this };
+        _about.Closed += (_, _) => _about = null;
+        _about.Show();
     }
 
     private void HelpTab_Click(object sender, RoutedEventArgs e)

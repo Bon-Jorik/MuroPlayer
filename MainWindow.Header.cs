@@ -48,13 +48,34 @@ public partial class MainWindow
             Source = App.AppIcon,
             Width = 18,
             Height = 18,
-            Margin = new Thickness(8, 0, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
         RenderOptions.SetBitmapScalingMode(appIcon, BitmapScalingMode.HighQuality);
-        bar.Children.Add(appIcon);
+
+        var iconHover = ColorUtil.FrozenBrush(Color.FromRgb(0x23, 0x2A, 0x33));
+        var appIconBtn = new Border
+        {
+            Child = appIcon,
+            Background = Brushes.Transparent,
+            Padding = new Thickness(6, 4, 6, 4),
+            Margin = new Thickness(2, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "О нас",
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(appIconBtn, true);
+        appIconBtn.SetResourceReference(CursorProperty, "HandCursor");
+        appIconBtn.MouseEnter += (_, _) => appIconBtn.Background = iconHover;
+        appIconBtn.MouseLeave += (_, _) => appIconBtn.Background = Brushes.Transparent;
+        appIconBtn.MouseLeftButtonDown += (_, e) =>
+        {
+            UiSounds.Play(UiSoundKind.Click);
+            OpenAboutWindow();
+            e.Handled = true;
+        };
+        appIconBtn.MouseLeftButtonUp += (_, e) => e.Handled = true;
+        bar.Children.Add(appIconBtn);
 
         var rightPanel = new StackPanel
         {

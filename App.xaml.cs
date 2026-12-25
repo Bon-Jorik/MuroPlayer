@@ -11,12 +11,34 @@ namespace MuroPlayer;
 public partial class App : Application
 {
     public static ImageSource AppIcon { get; } = CreateAppIcon();
+    public static ImageSource AppIconLarge { get; } = CreateAppIconLarge();
 
     private static ImageSource CreateAppIcon()
     {
         var bmp = new BitmapImage(new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute));
         bmp.Freeze();
         return bmp;
+    }
+
+    private static ImageSource CreateAppIconLarge()
+    {
+        try
+        {
+            var info = GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico", UriKind.Absolute));
+            if (info?.Stream != null)
+            {
+                using var stream = info.Stream;
+                var decoder = new IconBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                var best = decoder.Frames.OrderByDescending(f => f.PixelWidth).FirstOrDefault();
+                if (best != null)
+                {
+                    best.Freeze();
+                    return best;
+                }
+            }
+        }
+        catch { }
+        return AppIcon;
     }
     protected override void OnStartup(StartupEventArgs e)
     {

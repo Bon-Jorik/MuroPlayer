@@ -153,14 +153,14 @@ public static class WindowChromeHelper
         };
 
         // В немодальных окнах: Enter/Esc в поле ввода снимают фокус; Esc вне поля и списков закрывает окно (если включено).
-        if (allowMinimize)
+        if (allowMinimize || closeOnEscape)
         {
             window.PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape)
                 {
                     if (IsOpenComboBox(Keyboard.FocusedElement as DependencyObject)) return;
-                    if (Keyboard.FocusedElement is TextBox)
+                    if (allowMinimize && Keyboard.FocusedElement is TextBox)
                     {
                         Keyboard.ClearFocus();
                         FocusManager.SetFocusedElement(window, null);
@@ -175,7 +175,7 @@ public static class WindowChromeHelper
                     return;
                 }
 
-                if (e.Key == Key.Enter && Keyboard.FocusedElement is TextBox)
+                if (allowMinimize && e.Key == Key.Enter && Keyboard.FocusedElement is TextBox)
                 {
                     Keyboard.ClearFocus();
                     FocusManager.SetFocusedElement(window, null);
