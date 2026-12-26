@@ -37,8 +37,8 @@ public sealed class AboutWindow : Window
         var icon = new Image
         {
             Source = App.AppIconLarge,
-            Width = 128,
-            Height = 128,
+            Width = 192,
+            Height = 192,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 14),
         };

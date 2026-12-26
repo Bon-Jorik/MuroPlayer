@@ -98,7 +98,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<ProjectInfo> _projects = Array.Empty<ProjectInfo>();
     private Project? _project;
     private bool _editMode;
-    private bool _importingPp51;
+    private bool _transferBusy;
     private bool _initialized;
     private readonly EditHistory _history = new();
     private bool _refreshing;
@@ -107,6 +107,7 @@ public partial class MainWindow : Window
     private AudioSettingsWindow? _audio;
     private HelpWindow? _help;
     private AboutWindow? _about;
+    private MixerWindow? _mixer;
 
     public MainWindow()
     {
@@ -222,8 +223,8 @@ public partial class MainWindow : Window
         DeleteProjectButton.IsEnabled = _editMode && hasProject;
         AuditProjectButton.IsEnabled = hasProject;
         RelinkProjectButton.IsEnabled = _editMode && hasProject;
-        CollectMediaButton.IsEnabled = _editMode && hasProject;
-        ImportPp51Button.IsEnabled = _editMode && !_importingPp51;
+        ExportProjectButton.IsEnabled = _editMode && hasProject && !_transferBusy;
+        ImportProjectButton.IsEnabled = _editMode && !_transferBusy;
         AddPageButton.Visibility = _editMode ? Visibility.Visible : Visibility.Collapsed;
         AddPageButton.IsEnabled = _editMode && hasProject;
         _toolbar.IsEnabled = CurrentPage != null;
@@ -235,7 +236,7 @@ public partial class MainWindow : Window
     {
         if (_project == null)
             HintText.Text = _editMode
-                ? "Нет проекта. Нажмите «Новый», чтобы создать."
+                ? "Нет проекта. Нажмите «Создать», чтобы создать."
                 : "Нет проекта. Включите режим редактирования (кнопка P или клавиша ~) и создайте проект.";
         else if (_project.Pages.Count == 0)
             HintText.Text = _editMode ? "В проекте нет страниц. Нажмите «+ Страница»." : "В проекте нет страниц.";
@@ -449,7 +450,23 @@ public partial class MainWindow : Window
         SetStatus($"Перепривязано звуков: {found}");
     }
 
-    private void CollectMediaButton_Click(object sender, RoutedEventArgs e)
+    private void ExportProjectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_editMode || _project == null || _transferBusy) return;
+
+        int choice = TransferActionDialog.Ask(
+            this,
+            "Экспорт",
+            "Экспорт одним файлом (.muro)…",
+            "Упаковать проект и все его звуки в один переносимый файл .muro (дубликаты сохраняются один раз, WAV и проект сжимаются). Удобно для отправки и переноса на другой ПК.",
+            "Собрать звуки в папку",
+            "Скопировать все звуки проекта в подпапку рядом с файлом .padproj и перевести пути на относительные.");
+
+        if (choice == 1) _ = ExportMuroPackageAsync();
+        else if (choice == 2) CollectProjectMedia();
+    }
+
+    private void CollectProjectMedia()
     {
         if (!_editMode || _project == null) return;
         var answer = AppDialog.Show(this,
@@ -474,27 +491,145 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ImportPp51Button_Click(object sender, RoutedEventArgs e)
+    private async Task ExportMuroPackageAsync()
     {
-        if (!_editMode || _importingPp51) return;
-        var dlg = new OpenFileDialog
+        if (!_editMode || _project == null || _transferBusy) return;
+
+        var (_, missing) = ProjectStore.AuditFiles(_project);
+        if (missing.Count > 0)
         {
-            Title = "Импорт проекта a51PrankPlayer (pp51)",
-            Filter = "Проекты pp51|*.mpj51;*.pj51|Переносимые проекты (*.mpj51)|*.mpj51|Проекты (*.pj51)|*.pj51|Все файлы|*.*",
+            var preview = string.Join("\n", missing.Take(12).Select(m => $"• {m.PageName} / {m.BlockName}: {Path.GetFileName(m.FilePath)}"));
+            if (missing.Count > 12) preview += $"\n…и ещё {missing.Count - 12}";
+            var answer = AppDialog.Show(this,
+                $"Не найдено аудиофайлов на диске: {missing.Count}.\n\n{preview}\n\nПродолжить экспорт без этих файлов?",
+                "Отсутствуют аудиофайлы", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes) return;
+        }
+
+        var dlg = new SaveFileDialog
+        {
+            Title = "Экспорт проекта одним файлом (.muro)",
+            Filter = "Архив проекта MuroPlayer (*.muro)|*.muro",
+            DefaultExt = MuroPackage.Extension,
+            FileName = ProjectStore.SanitizeFileName(_project.Name) + MuroPackage.Extension,
             InitialDirectory = Directory.Exists(AppSettings.Current.LastDirectory) ? AppSettings.Current.LastDirectory : "",
         };
         if (dlg.ShowDialog(this) != true) return;
 
         AppSettings.Current.LastDirectory = Path.GetDirectoryName(dlg.FileName) ?? "";
-        _ = ImportPp51Async(dlg.FileName);
+        var projectToExport = _project;
+        string destPath = dlg.FileName;
+
+        _transferBusy = true;
+        UpdateButtons();
+        SetStatus("Экспорт проекта в .muro…");
+        var progress = new Progress<string>(SetStatus);
+
+        try
+        {
+            var result = await Task.Run(() => MuroPackage.Export(projectToExport, destPath, progress));
+            UiSounds.Play(UiSoundKind.Save);
+
+            double mb = result.OutputBytes / (1024.0 * 1024.0);
+            string extra = result.DeduplicatedAudioCount > 0 ? $" (повторов объединено: {result.DeduplicatedAudioCount})" : "";
+            string missNote = result.MissingAudioCount > 0 ? $"\nПропущено (не найдено на диске): {result.MissingAudioCount}." : "";
+            SetStatus($"Экспортировано: {Path.GetFileName(result.OutputPath)} ({mb:0.0} МБ)");
+            AppDialog.Show(this,
+                $"Проект «{projectToExport.Name}» экспортирован в один файл.\n\n" +
+                $"Файл: {Path.GetFileName(result.OutputPath)} ({mb:0.0} МБ)\n" +
+                $"Упаковано аудиофайлов: {result.PackedAudioCount}{extra}.{missNote}",
+                "Экспорт .muro", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Не удалось экспортировать проект", ex);
+        }
+        finally
+        {
+            _transferBusy = false;
+            UpdateButtons();
+        }
+    }
+
+    private void ImportProjectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_editMode || _transferBusy) return;
+
+        int choice = TransferActionDialog.Ask(
+            this,
+            "Импорт",
+            "Импорт проекта MuroPlayer (.muro)…",
+            "Распаковать переносимый файл .muro вместе со всеми аудиофайлами в папку проектов и сразу открыть его.",
+            "Импорт из a51PrankPlayer (pp51)…",
+            "Импортировать переносимый архив .mpj51 (с распаковкой звуков) или обычный проект .pj51 из a51PrankPlayer.");
+
+        if (choice == 1)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Импорт проекта MuroPlayer (.muro)",
+                Filter = "Проекты MuroPlayer (*.muro)|*.muro|Все файлы|*.*",
+                InitialDirectory = Directory.Exists(AppSettings.Current.LastDirectory) ? AppSettings.Current.LastDirectory : "",
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            AppSettings.Current.LastDirectory = Path.GetDirectoryName(dlg.FileName) ?? "";
+            _ = ImportMuroPackageAsync(dlg.FileName);
+        }
+        else if (choice == 2)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Импорт проекта a51PrankPlayer (pp51)",
+                Filter = "Проекты pp51|*.mpj51;*.pj51|Переносимые проекты (*.mpj51)|*.mpj51|Проекты (*.pj51)|*.pj51|Все файлы|*.*",
+                InitialDirectory = Directory.Exists(AppSettings.Current.LastDirectory) ? AppSettings.Current.LastDirectory : "",
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            AppSettings.Current.LastDirectory = Path.GetDirectoryName(dlg.FileName) ?? "";
+            _ = ImportPp51Async(dlg.FileName);
+        }
+    }
+
+    private async Task ImportMuroPackageAsync(string filePath)
+    {
+        if (_transferBusy) return;
+        if (!ConfirmLeaveProject()) return;
+
+        _transferBusy = true;
+        UpdateButtons();
+        SetStatus("Импорт проекта .muro…");
+        var progress = new Progress<string>(SetStatus);
+
+        try
+        {
+            var result = await Task.Run(() => MuroPackage.Import(filePath, ProjectStore.RootDirectory, progress));
+            RefreshProjectList();
+            OpenProject(result.ProjectFilePath);
+            UiSounds.Play(UiSoundKind.Save);
+
+            SetStatus($"Импортирован проект «{result.Project.Name}»: стр. {result.PageCount}, блоков {result.BlockCount}");
+            AppDialog.Show(this,
+                $"Проект «{result.Project.Name}» успешно импортирован.\n\n" +
+                $"Страниц: {result.PageCount}, блоков: {result.BlockCount}.\n" +
+                $"Распаковано аудиофайлов: {result.ExtractedAudioCount}.",
+                "Импорт .muro", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Не удалось импортировать файл .muro", ex);
+        }
+        finally
+        {
+            _transferBusy = false;
+            UpdateButtons();
+        }
     }
 
     private async Task ImportPp51Async(string filePath)
     {
-        if (_importingPp51) return;
+        if (_transferBusy) return;
         if (!ConfirmLeaveProject()) return;
 
-        _importingPp51 = true;
+        _transferBusy = true;
         UpdateButtons();
         SetStatus("Импорт проекта pp51…");
         var progress = new Progress<string>(SetStatus);
@@ -522,7 +657,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _importingPp51 = false;
+            _transferBusy = false;
             UpdateButtons();
         }
     }
@@ -766,6 +901,7 @@ public partial class MainWindow : Window
         _main.Crossfade = s.Crossfade;
         ApplyStreamSettings();
         ApplyHeader();
+        UiSounds.WarmUp();
         Map.ApplyAppearance();
         AppCursors.ApplyAll();
 
@@ -1187,13 +1323,27 @@ public partial class MainWindow : Window
         AddFiles(CollectAudioFiles(new[] { dlg.FolderName }));
     }
 
+    private static bool IsImportableProjectFile(string path) =>
+        MuroPackage.IsPackageFile(path) || Pp51Importer.IsSupportedFile(path);
+
+    private void StartDroppedProjectImport(string path)
+    {
+        if (!_editMode)
+        {
+            SetStatus("Чтобы импортировать проект, включите режим редактирования (P или ~).");
+            return;
+        }
+        if (MuroPackage.IsPackageFile(path)) _ = ImportMuroPackageAsync(path);
+        else _ = ImportPp51Async(path);
+    }
+
     private void Window_DragOver(object sender, DragEventArgs e)
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
             e.Data.GetData(DataFormats.FileDrop) is string[] items &&
-            items.Any(Pp51Importer.IsSupportedFile))
+            items.Any(IsImportableProjectFile))
         {
-            e.Effects = _editMode && !_importingPp51 ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Effects = _editMode && !_transferBusy ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         }
     }
@@ -1204,16 +1354,11 @@ public partial class MainWindow : Window
             e.Data.GetData(DataFormats.FileDrop) is not string[] items)
             return;
 
-        string? ppFile = items.FirstOrDefault(Pp51Importer.IsSupportedFile);
-        if (ppFile == null) return;
+        string? projFile = items.FirstOrDefault(IsImportableProjectFile);
+        if (projFile == null) return;
 
         e.Handled = true;
-        if (!_editMode)
-        {
-            SetStatus("Чтобы импортировать проект pp51, включите режим редактирования (P или ~).");
-            return;
-        }
-        _ = ImportPp51Async(ppFile);
+        StartDroppedProjectImport(projFile);
     }
 
     private void Content_DragOver(object sender, DragEventArgs e)
@@ -1228,15 +1373,10 @@ public partial class MainWindow : Window
         if (!e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetData(DataFormats.FileDrop) is not string[] items)
             return;
 
-        string? ppFile = items.FirstOrDefault(Pp51Importer.IsSupportedFile);
-        if (ppFile != null)
+        string? projFile = items.FirstOrDefault(IsImportableProjectFile);
+        if (projFile != null)
         {
-            if (!_editMode)
-            {
-                SetStatus("Чтобы импортировать проект pp51, включите режим редактирования (P или ~).");
-                return;
-            }
-            _ = ImportPp51Async(ppFile);
+            StartDroppedProjectImport(projFile);
             return;
         }
 
@@ -1597,6 +1737,133 @@ public partial class MainWindow : Window
         _about = new AboutWindow { Owner = this };
         _about.Closed += (_, _) => _about = null;
         _about.Show();
+    }
+
+    private void ToggleMixerWindow()
+    {
+        if (_mixer != null)
+        {
+            _mixer.Close();
+            return;
+        }
+
+        static float MaxPeak(IEnumerable<IPlayable> players)
+        {
+            float sumSq = 0f;
+            foreach (var fp in players.OfType<FilePlayer>())
+            {
+                float p = fp.PeakLevel();
+                sumSq += p * p;
+            }
+            return MathF.Sqrt(sumSq);
+        }
+
+        var s = AppSettings.Current;
+        var channels = new List<MixerWindow.ChannelSpec>
+        {
+            new()
+            {
+                Title = "Основной",
+                Tooltip = "Основной поток (ЛКМ по блоку)",
+                Accent = ColorUtil.ParseOr(s.MainFrameColor, "#5FB36A"),
+                DefaultVolume = 0.5f,
+                GetVolume = () => _main.Volume,
+                SetVolume = v => { _main.SetVolume(v); s.MainVolume = _main.Volume; },
+                GetMuted = () => _main.IsMuted,
+                SetMuted = m => _main.SetMuted(m),
+                GetPeak = () => MaxPeak(_main.Players),
+                IsActive = () => _main.ActiveCount > 0,
+                StopWithFade = () => _main.Stop(),
+                GetSpeed = () => _main.Speed,
+                ResetSpeed = () => _main.SetSpeed(1.0),
+            },
+            new()
+            {
+                Title = "Доп.",
+                Tooltip = "Дополнительный поток (Shift + ЛКМ)",
+                Accent = ColorUtil.ParseOr(s.ExtraFrameColor, "#4A90E2"),
+                DefaultVolume = 0.5f,
+                GetVolume = () => _extra.Volume,
+                SetVolume = v => { _extra.SetVolume(v); s.ExtraVolume = _extra.Volume; },
+                GetMuted = () => _extra.IsMuted,
+                SetMuted = m => _extra.SetMuted(m),
+                GetPeak = () => MaxPeak(_extra.Players),
+                IsActive = () => _extra.Count > 0,
+                StopWithFade = () => _extra.Stop(null),
+                GetSpeed = () => _extra.Speed,
+                ResetSpeed = () => _extra.SetSpeed(1.0),
+            },
+            new()
+            {
+                Title = "Цикл",
+                Tooltip = "Цикличный поток (Ctrl + ЛКМ)",
+                Accent = ColorUtil.ParseOr(s.LoopFrameColor, "#9B6BDF"),
+                DefaultVolume = 0.5f,
+                GetVolume = () => _loop.Volume,
+                SetVolume = v => { _loop.SetVolume(v); s.LoopVolume = _loop.Volume; },
+                GetMuted = () => _loop.IsMuted,
+                SetMuted = m => _loop.SetMuted(m),
+                GetPeak = () => MaxPeak(_loop.Players),
+                IsActive = () => _loop.Count > 0,
+                StopWithFade = () => _loop.Stop(null),
+                GetSpeed = () => _loop.Speed,
+                ResetSpeed = () => _loop.SetSpeed(1.0),
+            },
+            new()
+            {
+                Title = "Редактор",
+                Tooltip = "Громкость прослушивания в редакторе (Пробел)",
+                Accent = Color.FromRgb(0xF0, 0x8A, 0x3A),
+                DefaultVolume = 0.5f,
+                GetVolume = () => _preview.Volume,
+                SetVolume = v => _preview.Volume = v,
+                GetMuted = () => _preview.IsMuted,
+                SetMuted = m => _preview.IsMuted = m,
+                GetPeak = () => _preview.PeakLevel(),
+                IsActive = () => _preview.IsPlaying,
+                StopWithFade = () => _preview.Stop(),
+                StopTooltip = "Остановить прослушивание в редакторе",
+            },
+            new()
+            {
+                Title = "Интерф.",
+                Tooltip = "Звуки интерфейса программы",
+                Accent = Color.FromRgb(0x7A, 0x8A, 0x9E),
+                DefaultVolume = 0.75f,
+                GetVolume = () => (float)Math.Clamp(s.UiSoundsVolume, 0.0, 1.0),
+                SetVolume = v => s.UiSoundsVolume = Math.Round(Math.Clamp(v, 0f, 1f), 2),
+                GetMuted = () => UiSounds.IsMuted || !s.UiSoundsEnabled,
+                SetMuted = m =>
+                {
+                    if (!m && !s.UiSoundsEnabled) s.UiSoundsEnabled = true;
+                    UiSounds.IsMuted = m;
+                },
+                GetPeak = () => UiSounds.CurrentPeak,
+                TestSound = () => UiSounds.Play(UiSoundKind.Save, forcePreview: true),
+                TestTooltip = "Проверить громкость звуков интерфейса",
+            },
+        };
+
+        if (SystemVolume.IsAvailable)
+        {
+            channels.Add(new MixerWindow.ChannelSpec
+            {
+                Title = "Система",
+                Tooltip = "Системная громкость вывода Windows",
+                Accent = Color.FromRgb(0x38, 0xB2, 0xAC),
+                DefaultVolume = 1.0f,
+                SeparatedLeft = true,
+                GetVolume = () => SystemVolume.TryGet(out float v, out _) ? v : 0f,
+                SetVolume = v => SystemVolume.SetVolume(v),
+                GetMuted = () => SystemVolume.TryGet(out _, out bool m) && m,
+                SetMuted = m => SystemVolume.SetMute(m),
+                GetPeak = () => SystemVolume.GetPeakLevel(),
+            });
+        }
+
+        _mixer = new MixerWindow(channels) { Owner = this };
+        _mixer.Closed += (_, _) => _mixer = null;
+        _mixer.Show();
     }
 
     private void HelpTab_Click(object sender, RoutedEventArgs e)

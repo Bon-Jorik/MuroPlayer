@@ -10,6 +10,7 @@ public sealed class EditorPreview
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(20) };
     private FilePlayer? _player;
     private float _volume = (float)Math.Clamp(AppSettings.Current.EditorVolume, 0.0, 1.0);
+    private bool _muted;
 
     public float Volume
     {
@@ -18,9 +19,22 @@ public sealed class EditorPreview
         {
             _volume = Math.Clamp((float)Math.Round(value, 2), 0f, 1f);
             AppSettings.Current.EditorVolume = _volume;
-            if (_player != null) _player.Volume = _volume;
+            if (_player != null) _player.Volume = _muted ? 0f : _volume;
         }
     }
+
+    public bool IsMuted
+    {
+        get => _muted;
+        set
+        {
+            if (_muted == value) return;
+            _muted = value;
+            if (_player != null) _player.Volume = _muted ? 0f : _volume;
+        }
+    }
+
+    public float PeakLevel() => _player?.PeakLevel() ?? 0f;
 
     public bool IsPlaying => _player?.IsPlaying == true;
 
@@ -42,7 +56,7 @@ public sealed class EditorPreview
         if (device == null) return "Не найдено устройство вывода редактора.";
         try
         {
-            _player = FilePlayer.Open(path, device.Index, false, 1.0, _volume);
+            _player = FilePlayer.Open(path, device.Index, false, 1.0, _muted ? 0f : _volume);
             _player.Gain = (float)Math.Clamp(blockVolume, 0.0, 2.0);
             double start = startMs / 1000.0, end = endMs / 1000.0;
             if (fromEndSeconds > 0) start = Math.Max(start, (end > 0 ? end : _player.Length) - fromEndSeconds);

@@ -11,6 +11,7 @@ public sealed class MultiStream
 
     public StreamKind Kind { get; }
     public float Volume { get; private set; } = 0.5f;
+    public bool IsMuted { get; private set; }
     public double Speed { get; private set; } = 1.0;
     public int DefaultFadeInMs { get; set; }
     public int DefaultFadeOutMs { get; set; } = 500;
@@ -42,7 +43,7 @@ public sealed class MultiStream
         }
         player.Loop = Kind == StreamKind.Loop;
         player.Gain = (float)Math.Clamp(block.Volume, 0.0, 2.0);
-        player.Volume = Volume;
+        player.Volume = IsMuted ? 0f : Volume;
         player.Speed = Speed;
         Prepare?.Invoke(player);
         player.Play(FadeIn(block));
@@ -80,7 +81,16 @@ public sealed class MultiStream
     public void SetVolume(float volume)
     {
         Volume = (float)Math.Round(Math.Clamp(volume, 0f, 1f), 2);
-        foreach (var i in _items) i.Player.Volume = Volume;
+        float eff = IsMuted ? 0f : Volume;
+        foreach (var i in _items) i.Player.Volume = eff;
+    }
+
+    public void SetMuted(bool muted)
+    {
+        if (IsMuted == muted) return;
+        IsMuted = muted;
+        float eff = IsMuted ? 0f : Volume;
+        foreach (var i in _items) i.Player.Volume = eff;
     }
 
     public void SetSpeed(double speed)

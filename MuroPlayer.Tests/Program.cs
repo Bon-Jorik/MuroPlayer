@@ -538,6 +538,91 @@ internal static class Program
             }
         });
 
+        Test("MuroPackage: exports .muro with dedup & WAV compression, imports back intact", () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "MuroPlayer_MuroPkgTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string wavA = Path.Combine(tempDir, "tone.wav");
+                string wavDup = Path.Combine(tempDir, "tone_copy.wav");
+                string mp3File = Path.Combine(tempDir, "clip.mp3");
+                byte[] wavBytes = UiSounds.SynthesizeWav(UiSoundKind.Save);
+                byte[] fakeMp3 = new byte[4096];
+                new Random(42).NextBytes(fakeMp3);
+                File.WriteAllBytes(wavA, wavBytes);
+                File.WriteAllBytes(wavDup, wavBytes);
+                File.WriteAllBytes(mp3File, fakeMp3);
+
+                var proj = new Project { Name = "Шоу" };
+                var page = new SoundPage { Name = "Акт 1" };
+                page.Blocks.Add(new SoundBlock { Name = "Тон 1", FilePath = wavA, X = 1, Y = 2, Width = 10, Height = 3, Color = "#825A1E", StartMs = 100, EndMs = 500, FadeInMs = 50, Volume = 1.25 });
+                page.Blocks.Add(new SoundBlock { Name = "Тон 2 (дубль)", FilePath = wavDup, X = 12, Y = 2, Width = 10, Height = 3 });
+                page.Blocks.Add(new SoundBlock { Name = "Клип", FilePath = mp3File, X = 1, Y = 6, Width = 10, Height = 3 });
+                page.Blocks.Add(new SoundBlock { Name = "Битый", FilePath = Path.Combine(tempDir, "missing.mp3"), X = 12, Y = 6, Width = 10, Height = 3 });
+                proj.Pages.Add(page);
+
+                string pkgPath = Path.Combine(tempDir, "Show.muro");
+                var exp = MuroPackage.Export(proj, pkgPath);
+                Assert(File.Exists(pkgPath), ".muro file should be created");
+                Assert(exp.PackedAudioCount == 2, $"Expected 2 unique audio files packed, got {exp.PackedAudioCount}");
+                Assert(exp.DeduplicatedAudioCount == 1, $"Expected 1 deduplicated file, got {exp.DeduplicatedAudioCount}");
+                Assert(exp.MissingAudioCount == 1, $"Expected 1 missing file, got {exp.MissingAudioCount}");
+
+                string targetRoot = Path.Combine(tempDir, "IMPORTED");
+                var imp = MuroPackage.Import(pkgPath, targetRoot);
+                Assert(imp.Project.Name == "Шоу", $"Name mismatch: {imp.Project.Name}");
+                Assert(imp.PageCount == 1 && imp.BlockCount == 4, "Page/block count mismatch");
+                Assert(imp.ExtractedAudioCount == 2, $"Extracted count mismatch: {imp.ExtractedAudioCount}");
+
+                var loaded = ProjectStore.Load(imp.ProjectFilePath, out _);
+                var b0 = loaded.Pages[0].Blocks[0];
+                var b1 = loaded.Pages[0].Blocks[1];
+                var b2 = loaded.Pages[0].Blocks[2];
+                Assert(File.Exists(b0.FilePath) && b0.FilePath == b1.FilePath, "Deduplicated blocks should resolve to same extracted WAV");
+                Assert(File.Exists(b2.FilePath) && File.ReadAllBytes(b2.FilePath).SequenceEqual(fakeMp3), "MP3 bytes should round-trip identically");
+                Assert(b0.Color == "#825A1E" && b0.StartMs == 100 && b0.EndMs == 500 && b0.FadeInMs == 50 && Math.Abs(b0.Volume - 1.25) < 1e-6,
+                    "Block properties should round-trip");
+
+                // Повторный импорт не перезаписывает существующий проект
+                var imp2 = MuroPackage.Import(pkgPath, targetRoot);
+                Assert(imp2.Project.Name == "Шоу (2)", $"Expected unique name 'Шоу (2)', got '{imp2.Project.Name}'");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+
+        Test("Mixer streams: Mute preserves fader volume and restores cleanly", () =>
+        {
+            var main = new MainStream();
+            main.SetVolume(0.7f);
+            var p1 = new FakePlayable();
+            main.Play(new SoundBlock { Name = "A" }, p1);
+            Assert(Math.Abs(p1.Volume - 0.7f) < 1e-4f, "Initial volume should match fader");
+
+            main.SetMuted(true);
+            Assert(main.IsMuted && p1.Volume == 0f && Math.Abs(main.Volume - 0.7f) < 1e-4f,
+                "Mute should zero player volume while preserving fader setting");
+            main.SetVolume(0.85f);
+            Assert(p1.Volume == 0f && Math.Abs(main.Volume - 0.85f) < 1e-4f,
+                "Adjusting fader while muted should stay muted");
+            main.SetMuted(false);
+            Assert(!main.IsMuted && Math.Abs(p1.Volume - 0.85f) < 1e-4f,
+                "Unmute should restore updated fader volume");
+
+            var multi = new MultiStream(StreamKind.Extra);
+            multi.SetVolume(0.6f);
+            var p2 = new FakePlayable();
+            multi.Play(new SoundBlock { Name = "B" }, () => p2);
+            multi.SetMuted(true);
+            Assert(p2.Volume == 0f && Math.Abs(multi.Volume - 0.6f) < 1e-4f, "MultiStream mute failed");
+            multi.SetMuted(false);
+            Assert(Math.Abs(p2.Volume - 0.6f) < 1e-4f, "MultiStream unmute failed");
+            multi.HardStopAll();
+        });
+
         Console.WriteLine();
         Console.WriteLine($"Итого: прошло {_passed}, упало {_failed}.");
         return _failed == 0 ? 0 : 1;

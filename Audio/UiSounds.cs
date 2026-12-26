@@ -28,12 +28,36 @@ public static class UiSounds
     private static readonly Dictionary<UiSoundKind, byte[]> Wavs = BuildAllWavs();
     private static readonly Dictionary<UiSoundKind, uint> Samples = new();
     private static int _loadedDevice;
+    private static int _cachedEditorDev = -1;
+    private static int _cachedMainDev = -1;
     private static volatile bool _editMode;
+    private static volatile bool _muted;
+    private static long _lastPlayTicks;
+    private static float _lastPeak;
 
     public static bool IsEditMode
     {
         get => _editMode;
         set => _editMode = value;
+    }
+
+    public static bool IsMuted
+    {
+        get => _muted;
+        set => _muted = value;
+    }
+
+    /// <summary>Кратковременный пик для VU-метра канала «Интерфейс» в микшере.</summary>
+    public static float CurrentPeak
+    {
+        get
+        {
+            long ticks = Volatile.Read(ref _lastPlayTicks);
+            if (ticks == 0) return 0f;
+            double ageSec = (System.Diagnostics.Stopwatch.GetTimestamp() - ticks) / (double)System.Diagnostics.Stopwatch.Frequency;
+            if (ageSec < 0 || ageSec > 0.25) return 0f;
+            return _lastPeak * (float)(1.0 - ageSec / 0.25);
+        }
     }
 
     /// <summary>Определяет, можно ли сейчас воспроизвести звук интерфейса (концертная защита).</summary>
@@ -44,52 +68,92 @@ public static class UiSounds
         return true;
     }
 
+    /// <summary>Кэширует индексы устройств и заранее загружает все 7 WAV-сэмплов в память BASS (убирает задержку на кликах).</summary>
+    public static void WarmUp()
+    {
+        lock (Sync)
+        {
+            RefreshDevicesLocked();
+            if (_cachedEditorDev > 0 && _loadedDevice != _cachedEditorDev)
+                EnsureSamplesLocked(_cachedEditorDev);
+        }
+    }
+
     public static void Play(UiSoundKind kind, bool forcePreview = false)
     {
         var s = AppSettings.Current;
+        if (_muted && !forcePreview) return;
         if (!s.UiSoundsEnabled || s.UiSoundsVolume <= 0.001) return;
         if (s.RehearsalDevice == AppSettings.NoDevice) return;
 
-        var devices = AudioEngine.GetOutputDevices();
-        int editorDev = ResolveDeviceIndex(devices, s.RehearsalDevice);
-        int mainDev = s.OutputDevice == AppSettings.NoDevice ? 0 : ResolveDeviceIndex(devices, s.OutputDevice);
-
-        if (!ShouldPlay(s.UiSoundsEnabled, s.UiSoundsVolume, editorDev, mainDev, _editMode, forcePreview))
-            return;
-
         lock (Sync)
         {
-            if (_loadedDevice != editorDev)
-            {
-                FreeSamplesLocked();
-                if (!AudioEngine.EnsureInit(editorDev, out _)) return;
-                foreach (var (k, wav) in Wavs)
-                {
-                    uint sample = Bass.BASS_SampleLoad(true, wav, 0, (uint)wav.Length, 4, Bass.SAMPLE_OVER_POS);
-                    if (sample != 0) Samples[k] = sample;
-                }
-                _loadedDevice = editorDev;
-            }
+            if (_cachedEditorDev < 0 || _cachedMainDev < 0)
+                RefreshDevicesLocked();
+
+            int editorDev = _cachedEditorDev;
+            int mainDev = _cachedMainDev;
+
+            if (!ShouldPlay(s.UiSoundsEnabled, s.UiSoundsVolume, editorDev, mainDev, _editMode, forcePreview))
+                return;
+
+            if (_loadedDevice != editorDev && !EnsureSamplesLocked(editorDev))
+                return;
 
             if (!Samples.TryGetValue(kind, out uint handle) || handle == 0) return;
             uint ch = Bass.BASS_SampleGetChannel(handle, 0);
             if (ch == 0) return;
 
-            // Мягкий коэффициент (0.45), чтобы при 75% звуки были комфортными и не перекрикивали треки.
+            // Мягкий коэффициент (0.45) + отключение буфера канала (ATTRIB_NOBUFFER) для мгновенного отклика.
             float vol = (float)(Math.Clamp(s.UiSoundsVolume, 0.0, 1.0) * 0.45);
+            Bass.BASS_ChannelSetAttribute(ch, Bass.ATTRIB_NOBUFFER, 1f);
             Bass.BASS_ChannelSetAttribute(ch, Bass.ATTRIB_VOL, vol);
             Bass.BASS_ChannelPlay(ch, false);
+
+            _lastPeak = Math.Clamp((float)s.UiSoundsVolume, 0f, 1f);
+            Volatile.Write(ref _lastPlayTicks, System.Diagnostics.Stopwatch.GetTimestamp());
         }
     }
 
     public static void InvalidateDevice()
     {
-        lock (Sync) FreeSamplesLocked();
+        lock (Sync)
+        {
+            FreeSamplesLocked();
+            _cachedEditorDev = -1;
+            _cachedMainDev = -1;
+        }
     }
 
     public static void Shutdown()
     {
-        lock (Sync) FreeSamplesLocked();
+        lock (Sync)
+        {
+            FreeSamplesLocked();
+            _cachedEditorDev = -1;
+            _cachedMainDev = -1;
+        }
+    }
+
+    private static void RefreshDevicesLocked()
+    {
+        var s = AppSettings.Current;
+        var devices = AudioEngine.GetOutputDevices();
+        _cachedEditorDev = s.RehearsalDevice == AppSettings.NoDevice ? 0 : ResolveDeviceIndex(devices, s.RehearsalDevice);
+        _cachedMainDev = s.OutputDevice == AppSettings.NoDevice ? 0 : ResolveDeviceIndex(devices, s.OutputDevice);
+    }
+
+    private static bool EnsureSamplesLocked(int editorDev)
+    {
+        FreeSamplesLocked();
+        if (editorDev < 1 || !AudioEngine.EnsureInit(editorDev, out _)) return false;
+        foreach (var (k, wav) in Wavs)
+        {
+            uint sample = Bass.BASS_SampleLoad(true, wav, 0, (uint)wav.Length, 4, Bass.SAMPLE_OVER_POS);
+            if (sample != 0) Samples[k] = sample;
+        }
+        _loadedDevice = editorDev;
+        return Samples.Count > 0;
     }
 
     private static void FreeSamplesLocked()

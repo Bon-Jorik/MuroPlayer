@@ -108,7 +108,7 @@
                     <TextBlock DockPanel.Dock="Top" Text="ПРОЕКТЫ" FontWeight="SemiBold" Margin="0,0,0,6"/>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                         <WrapPanel>
-                            <Button x:Name="NewProjectButton" Content="Новый" Click="NewProjectButton_Click"/>
+                            <Button x:Name="NewProjectButton" Content="Создать" Click="NewProjectButton_Click"/>
                             <Button x:Name="RenameProjectButton" Content="Переименовать" Click="RenameProjectButton_Click"/>
                             <Button x:Name="CopyProjectButton" Content="Копия" Click="CopyProjectButton_Click"/>
                             <Button x:Name="DeleteProjectButton" Content="Удалить" Click="DeleteProjectButton_Click"/>
@@ -120,12 +120,12 @@
                             <Button x:Name="RelinkProjectButton" Content="Найти звуки…"
                                     ToolTip="Перепривязать отсутствующие аудиофайлы проекта из выбранной папки"
                                     Click="RelinkProjectButton_Click"/>
-                            <Button x:Name="CollectMediaButton" Content="Собрать звуки"
-                                    ToolTip="Скопировать звуки в папку рядом с проектом для переноса на другой ПК"
-                                    Click="CollectMediaButton_Click"/>
-                            <Button x:Name="ImportPp51Button" Content="Импорт pp51…"
-                                    ToolTip="Импортировать проект из a51PrankPlayer (.mpj51 с аудио или .pj51)"
-                                    Click="ImportPp51Button_Click"/>
+                            <Button x:Name="ExportProjectButton" Content="Экспорт…"
+                                    ToolTip="Экспортировать проект одним файлом (.muro) или собрать звуки в папку"
+                                    Click="ExportProjectButton_Click"/>
+                            <Button x:Name="ImportProjectButton" Content="Импорт…"
+                                    ToolTip="Импортировать проект MuroPlayer (.muro) или проект a51PrankPlayer (.mpj51 / .pj51)"
+                                    Click="ImportProjectButton_Click"/>
                         </WrapPanel>
                     </StackPanel>
                     <ListBox x:Name="ProjectList" Background="#1B2028" BorderBrush="#2E3641"

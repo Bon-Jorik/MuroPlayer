@@ -22,6 +22,10 @@ public sealed class HeaderView : FrameworkElement
     public double LeftInset { get; set; }
     public double RightInset { get; set; }
 
+    /// <summary>Прямоугольник левой шкалы громкости в координатах HeaderView (для клика по микшеру).</summary>
+    public Rect MeterBounds { get; private set; }
+    public event Action<Rect>? MeterBoundsChanged;
+
     // Кэш текста и контура, чтобы не пересоздавать FormattedText 30 раз в секунду.
     private double _cachedPpd;
     private FormattedText? _cachedTitle;
@@ -141,8 +145,10 @@ public sealed class HeaderView : FrameworkElement
 
         // Левая шкала громкости (общий максимум L/R).
         double step = wing / Ticks;
+        Rect nextMeterBounds = Rect.Empty;
         if (s.ShowMeters && step >= 2)
         {
+            nextMeterBounds = new Rect(Math.Max(0, center - half - wing - 4), 2, wing + 8, Math.Max(0, h - 4));
             for (int row = 0; row < 3; row++)
             {
                 int count = Ticks - row * 9;
@@ -153,6 +159,11 @@ public sealed class HeaderView : FrameworkElement
                         new Rect(center - half - (i + 1) * step, y, step * 0.5, 5));
                 }
             }
+        }
+        if (MeterBounds != nextMeterBounds)
+        {
+            MeterBounds = nextMeterBounds;
+            MeterBoundsChanged?.Invoke(nextMeterBounds);
         }
 
         // Правый анализатор спектра: та же ширина, что и у индикатора громкости, симметрично от «МУР».

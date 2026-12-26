@@ -18,6 +18,7 @@ public sealed class MainStream
     public IEnumerable<IPlayable> Players => _fading.Select(f => f.Player).Concat(_current == null ? [] : new[] { _current });
     public int ActiveCount => (_current != null ? 1 : 0) + _fading.Count;
     public float Volume { get; private set; } = 0.5f;
+    public bool IsMuted { get; private set; }
     public double Speed { get; private set; } = 1.0;
     public bool Crossfade { get; set; }
     public int DefaultFadeInMs { get; set; }
@@ -59,7 +60,7 @@ public sealed class MainStream
         _current = player;
         _currentBlock = block;
         player.Gain = (float)Math.Clamp(block.Volume, 0.0, 2.0);
-        player.Volume = Volume;
+        player.Volume = IsMuted ? 0f : Volume;
         player.Speed = Speed;
         Prepare?.Invoke(player);
         player.Play(FadeInFor(block));
@@ -102,12 +103,25 @@ public sealed class MainStream
     public void SetVolume(float volume)
     {
         Volume = Math.Clamp(volume, 0f, 1f);
-        if (_current != null) _current.Volume = Volume;
-        if (Volume <= 0f)
+        if (_current != null) _current.Volume = IsMuted ? 0f : Volume;
+        if (!IsMuted && Volume <= 0f)
         {
             foreach (var f in _fading)
                 f.Player.HardStop();
             _fading.Clear();
+        }
+    }
+
+    public void SetMuted(bool muted)
+    {
+        if (IsMuted == muted) return;
+        IsMuted = muted;
+        float eff = IsMuted ? 0f : Volume;
+        if (_current != null) _current.Volume = eff;
+        if (IsMuted)
+        {
+            foreach (var f in _fading)
+                f.Player.Volume = 0f;
         }
     }
 

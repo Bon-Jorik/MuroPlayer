@@ -43,6 +43,45 @@ public partial class MainWindow
         _header.LeftInset = 26;
         bar.Children.Add(_header);
 
+        // Кликабельная зона поверх левой шкалы громкости: открывает/закрывает микшер.
+        var meterHoverBg = ColorUtil.FrozenBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+        var meterHoverBorder = ColorUtil.FrozenBrush(Color.FromRgb(0x3A, 0x44, 0x52));
+        var meterHit = new Border
+        {
+            Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            ToolTip = "Микшер громкости",
+            Visibility = Visibility.Collapsed,
+            SnapsToDevicePixels = true,
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(meterHit, true);
+        meterHit.SetResourceReference(CursorProperty, "HandCursor");
+        meterHit.MouseEnter += (_, _) => { meterHit.Background = meterHoverBg; meterHit.BorderBrush = meterHoverBorder; };
+        meterHit.MouseLeave += (_, _) => { meterHit.Background = Brushes.Transparent; meterHit.BorderBrush = Brushes.Transparent; };
+        meterHit.MouseLeftButtonDown += (_, e) =>
+        {
+            UiSounds.Play(UiSoundKind.Click);
+            ToggleMixerWindow();
+            e.Handled = true;
+        };
+        meterHit.MouseLeftButtonUp += (_, e) => e.Handled = true;
+        _header.MeterBoundsChanged += rect => Dispatcher.BeginInvoke(() =>
+        {
+            if (rect.IsEmpty || rect.Width < 10)
+            {
+                meterHit.Visibility = Visibility.Collapsed;
+                return;
+            }
+            meterHit.Margin = new Thickness(rect.X, rect.Y, 0, 0);
+            meterHit.Width = rect.Width;
+            meterHit.Height = rect.Height;
+            meterHit.Visibility = Visibility.Visible;
+        });
+        bar.Children.Add(meterHit);
+
         var appIcon = new Image
         {
             Source = App.AppIcon,

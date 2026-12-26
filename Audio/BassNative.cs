@@ -56,6 +56,7 @@ internal static class Bass
     // Атрибуты каналов
     public const uint ATTRIB_FREQ = 1;
     public const uint ATTRIB_VOL = 2;
+    public const uint ATTRIB_NOBUFFER = 5;
     public const uint ATTRIB_TEMPO = 0x10000;
 
     // Состояния канала
