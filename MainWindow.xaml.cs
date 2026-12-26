@@ -1342,6 +1342,7 @@ public partial class MainWindow : Window
         {
             _preview.AdjustVolume(key == Key.Up ? 0.05f : -0.05f);
             SetStatus($"Громкость редактора: {_preview.Volume * 100:0}%");
+            ShowVolumePopup("Редактор", _preview.Volume, Color.FromRgb(0xF0, 0x8A, 0x3A));
             e.Handled = true;
         }
         else if (_editMode && mods == ModifierKeys.None && key == Key.Tab && Map.UnderMouse is { } target)

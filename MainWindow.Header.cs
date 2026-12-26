@@ -216,7 +216,7 @@ public partial class MainWindow
             _toast = new Border
             {
                 Background = Brushes.Black, BorderBrush = ColorUtil.FrozenBrush(Color.FromRgb(0xF0, 0x8A, 0x3A)),
-                BorderThickness = new Thickness(2), Padding = new Thickness(24, 10, 24, 10), Margin = new Thickness(0, 16, 0, 0),
+                BorderThickness = new Thickness(2), Padding = new Thickness(24, 10, 24, 10), Margin = new Thickness(0, 6, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
                 IsHitTestVisible = false,
                 Child = new TextBlock { Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.Bold },
@@ -238,5 +238,67 @@ public partial class MainWindow
         FadeIn(_toast);
         _toastTimer!.Stop();
         _toastTimer.Start();
+    }
+
+    private Border? _volToast;
+    private DispatcherTimer? _volToastTimer;
+    private int _volToastNumber;
+
+    private void ShowVolumePopup(string streamLabel, float volume, Color accentColor) =>
+        ShowStreamPopup($"{streamLabel}: {Math.Clamp(volume, 0f, 1f) * 100:0}%", accentColor);
+
+    private void ShowSpeedPopup(string streamLabel, double speed, Color accentColor) =>
+        ShowStreamPopup($"{streamLabel} · скорость: {speed * 100:0}%", accentColor);
+
+    private void ShowStreamPopup(string text, Color accentColor)
+    {
+        if (_volToast == null)
+        {
+            _volToast = new Border
+            {
+                Background = ColorUtil.FrozenBrush(Color.FromArgb(0xEB, 0x10, 0x13, 0x18)),
+                BorderThickness = new Thickness(1.5),
+                Padding = new Thickness(12, 4, 12, 4),
+                Margin = new Thickness(0, 0, 0, 6),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                IsHitTestVisible = false,
+                SnapsToDevicePixels = true,
+                Child = new TextBlock
+                {
+                    Foreground = Brushes.White,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                },
+            };
+            ((Grid)Map.Parent).Children.Add(_volToast);
+            _volToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+            _volToastTimer.Tick += (_, _) =>
+            {
+                _volToastTimer.Stop();
+                var fade = new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(180));
+                int shown = _volToastNumber;
+                fade.Completed += (_, _) => { if (shown == _volToastNumber) _volToast.Visibility = Visibility.Collapsed; };
+                _volToast.BeginAnimation(OpacityProperty, fade);
+            };
+        }
+
+        _volToast.BorderBrush = ColorUtil.FrozenBrush(accentColor);
+        ((TextBlock)_volToast.Child).Text = text;
+
+        bool wasHidden = _volToast.Visibility != Visibility.Visible;
+        _volToast.Visibility = Visibility.Visible;
+        _volToastNumber++;
+        if (wasHidden)
+        {
+            FadeIn(_volToast);
+        }
+        else
+        {
+            _volToast.BeginAnimation(OpacityProperty, null); // без мерцания при удержании ↑/↓
+            _volToast.Opacity = 1;
+        }
+        _volToastTimer!.Stop();
+        _volToastTimer.Start();
     }
 }

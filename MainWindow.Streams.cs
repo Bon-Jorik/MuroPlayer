@@ -75,15 +75,41 @@ public partial class MainWindow
             case Key.Up:
             case Key.Down:
                 float dv = key == Key.Up ? 0.05f : -0.05f;
-                if (stream == null) { _main.AdjustVolume(dv); s.MainVolume = _main.Volume; return true; }
+                if (stream == null)
+                {
+                    _main.AdjustVolume(dv);
+                    s.MainVolume = _main.Volume;
+                    ShowVolumePopup("Основной", _main.Volume, ColorUtil.ParseOr(s.MainFrameColor, "#5FB36A"));
+                    return true;
+                }
                 stream.SetVolume(stream.Volume + dv);
-                if (stream == _extra) s.ExtraVolume = stream.Volume; else s.LoopVolume = stream.Volume;
+                if (stream == _extra)
+                {
+                    s.ExtraVolume = stream.Volume;
+                    ShowVolumePopup("Доп.", stream.Volume, ColorUtil.ParseOr(s.ExtraFrameColor, "#4A90E2"));
+                }
+                else
+                {
+                    s.LoopVolume = stream.Volume;
+                    ShowVolumePopup("Цикл", stream.Volume, ColorUtil.ParseOr(s.LoopFrameColor, "#9B6BDF"));
+                }
                 return true;
             case Key.Left:
             case Key.Right:
                 double ds = key == Key.Right ? 0.01 : -0.01;
-                if (stream == null) _main.AdjustSpeed(ds);
-                else stream.SetSpeed(stream.Speed + ds);
+                if (stream == null)
+                {
+                    _main.AdjustSpeed(ds);
+                    ShowSpeedPopup("Основной", _main.Speed, ColorUtil.ParseOr(s.MainFrameColor, "#5FB36A"));
+                }
+                else
+                {
+                    stream.SetSpeed(stream.Speed + ds);
+                    if (stream == _extra)
+                        ShowSpeedPopup("Доп.", stream.Speed, ColorUtil.ParseOr(s.ExtraFrameColor, "#4A90E2"));
+                    else
+                        ShowSpeedPopup("Цикл", stream.Speed, ColorUtil.ParseOr(s.LoopFrameColor, "#9B6BDF"));
+                }
                 return true;
             default:
                 return false;
