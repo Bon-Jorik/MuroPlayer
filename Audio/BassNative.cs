@@ -18,6 +18,13 @@ internal struct InfoNative
     public uint minbuf, dsver, latency, initflags, speakers, freq;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct ChannelInfoNative
+{
+    public uint freq, chans, flags, ctype, origres, plugin, sample;
+    public IntPtr filename;
+}
+
 [UnmanagedFunctionPointer(CallingConvention.StdCall)]
 internal delegate void SyncProc(uint handle, uint channel, uint data, IntPtr user);
 
@@ -99,6 +106,7 @@ internal static class Bass
     [DllImport(Lib)] public static extern bool BASS_ChannelSlideAttribute(uint handle, uint attrib, float value, uint time);
     [DllImport(Lib)] public static extern bool BASS_ChannelIsSliding(uint handle, uint attrib);
     [DllImport(Lib)] public static extern uint BASS_ChannelGetData(uint handle, [Out] float[] buffer, uint length);
+    [DllImport(Lib)] public static extern bool BASS_ChannelGetInfo(uint handle, out ChannelInfoNative info);
     [DllImport(Lib)] public static extern uint BASS_ChannelGetLevel(uint handle);
     [DllImport(Lib)] public static extern uint BASS_ChannelFlags(uint handle, uint flags, uint mask);
     [DllImport(Lib)] public static extern uint BASS_ChannelSetFX(uint handle, uint type, int priority);

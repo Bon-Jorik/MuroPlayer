@@ -29,7 +29,7 @@ public sealed partial class FilePlayer : IPlayable, IDisposable
     public double StartPosition { get; private set; }
     public double EndPosition { get; private set; }
 
-    private float EffectiveVolume => Math.Clamp(_volume * _gain, 0f, 2f);
+    private float EffectiveVolume => Math.Clamp(_volume * _gain, 0f, 4f);
 
     public bool Loop
     {
@@ -183,7 +183,7 @@ public sealed partial class FilePlayer : IPlayable, IDisposable
         get => _gain;
         set
         {
-            _gain = Math.Clamp(value, 0f, 2f);
+            _gain = Math.Clamp(value, 0f, 4f);
             if (_stream != 0 && !_fadingOut && !_pausing)
                 RestoreVolume();
         }

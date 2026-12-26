@@ -22,6 +22,8 @@ public partial class MainWindow
         (_loop.DefaultFadeInMs, _loop.DefaultFadeOutMs, _loopPitch) = (s.LoopFadeInMs, s.LoopFadeOutMs, s.LoopPreservePitch);
         _extra.SetVolume((float)s.ExtraVolume);
         _loop.SetVolume((float)s.LoopVolume);
+        _extra.SetNormalization(s.ExtraNormalize, s.NormalizeTargetLufs);
+        _loop.SetNormalization(s.LoopNormalize, s.NormalizeTargetLufs);
     }
 
     private void PlayIn(MultiStream stream, SoundBlock block)

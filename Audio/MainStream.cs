@@ -19,6 +19,8 @@ public sealed class MainStream
     public int ActiveCount => (_current != null ? 1 : 0) + _fading.Count;
     public float Volume { get; private set; } = 0.5f;
     public bool IsMuted { get; private set; }
+    public bool Normalize { get; private set; }
+    public double TargetLufs { get; private set; } = LoudnessAnalyzer.DefaultTargetLufs;
     public double Speed { get; private set; } = 1.0;
     public bool Crossfade { get; set; }
     public int DefaultFadeInMs { get; set; }
@@ -32,6 +34,13 @@ public sealed class MainStream
 
     public int FadeInFor(SoundBlock block) => Math.Max(0, block.FadeInMs ?? DefaultFadeInMs);
     public int FadeOutFor(SoundBlock block) => Math.Max(0, block.FadeOutMs ?? DefaultFadeOutMs);
+
+    private float GainFor(SoundBlock block)
+    {
+        float manual = (float)Math.Clamp(block.Volume, 0.0, 2.0);
+        float norm = Normalize ? LoudnessAnalyzer.ComputeGain(block.LoudnessLufs, block.PeakLevel, TargetLufs) : 1f;
+        return Math.Clamp(manual * norm, 0f, 4f);
+    }
 
     public void Play(SoundBlock block, IPlayable player)
     {
@@ -59,7 +68,7 @@ public sealed class MainStream
 
         _current = player;
         _currentBlock = block;
-        player.Gain = (float)Math.Clamp(block.Volume, 0.0, 2.0);
+        player.Gain = GainFor(block);
         player.Volume = IsMuted ? 0f : Volume;
         player.Speed = Speed;
         Prepare?.Invoke(player);
@@ -126,6 +135,19 @@ public sealed class MainStream
     }
 
     public void AdjustVolume(float delta) => SetVolume((float)Math.Round(Volume + delta, 2));
+
+    public void SetNormalization(bool enabled, double targetLufs)
+    {
+        Normalize = enabled;
+        TargetLufs = Math.Clamp(targetLufs, LoudnessAnalyzer.MinTargetLufs, LoudnessAnalyzer.MaxTargetLufs);
+        RefreshGains();
+    }
+
+    public void RefreshGains()
+    {
+        if (_current != null && _currentBlock != null)
+            _current.Gain = GainFor(_currentBlock);
+    }
 
     public void SetSpeed(double speed)
     {

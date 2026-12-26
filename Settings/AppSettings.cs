@@ -51,6 +51,12 @@ public sealed class AppSettings
     public int LoopFadeInMs { get; set; }
     public int LoopFadeOutMs { get; set; } = 500;
     public bool LoopPreservePitch { get; set; }
+    /// <summary>Авто-нормализация громкости по потокам (оффлайн-анализ LUFS + защита по пику).</summary>
+    public bool MainNormalize { get; set; }
+    public bool ExtraNormalize { get; set; }
+    public bool LoopNormalize { get; set; }
+    /// <summary>Целевой уровень нормализации в LUFS (-20 .. -8, по умолчанию -14).</summary>
+    public double NormalizeTargetLufs { get; set; } = -14.0;
     public int MaxStreams { get; set; } = 16;
     public string HeaderText { get; set; } = "МУР";
     public bool ShowTitle { get; set; } = true;

@@ -13,7 +13,11 @@ public partial class MainWindow
     {
         _preview.Stop();
         if (!BlockWindow.Ask(this, block, _preview, AppSettings.Current.MainFadeInMs, out var apply)) return;
+        string oldPath = block.FilePath;
+        int oldStart = block.StartMs, oldEnd = block.EndMs;
         _history.ChangeBlock(page, block, apply);
+        if (!SamePath(oldPath, block.FilePath) || oldStart != block.StartMs || oldEnd != block.EndMs)
+            block.InvalidateLoudness();
         MarkDirty();
         RefreshBlocks();
     }
@@ -57,6 +61,7 @@ public partial class MainWindow
         {
             if (isStart) block.StartMs = ms;
             else block.EndMs = ms;
+            block.InvalidateLoudness();
         });
         MarkDirty();
         RefreshBlocks();

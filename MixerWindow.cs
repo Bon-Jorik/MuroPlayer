@@ -32,6 +32,9 @@ public sealed class MixerWindow : Window
         public string? StopTooltip { get; init; }
         public Func<double>? GetSpeed { get; init; }
         public Action? ResetSpeed { get; init; }
+        public Func<bool>? GetNormalize { get; init; }
+        public Action<bool>? SetNormalize { get; init; }
+        public Func<double>? GetTargetLufs { get; init; }
         public Action? TestSound { get; init; }
         public string? TestTooltip { get; init; }
         public bool SeparatedLeft { get; init; }
@@ -49,9 +52,13 @@ public sealed class MixerWindow : Window
         public Path? StopIcon { get; init; }
         public Button? SpeedBtn { get; init; }
         public Path? SpeedIcon { get; init; }
+        public Button? NormBtn { get; init; }
+        public Path? NormIcon { get; init; }
         public bool LastMuted { get; set; }
         public bool LastActive { get; set; }
         public int LastSpeedPct { get; set; } = -1;
+        public bool LastNorm { get; set; }
+        public bool NormInitialized { get; set; }
     }
 
     // Самодельные угловатые векторные иконки в стиле MuroPlayer (14×14).
@@ -59,6 +66,7 @@ public sealed class MixerWindow : Window
     private static readonly Geometry SpeakerMuteGeom = Geometry.Parse("M 1,5 H 4 L 7.5,2 V 12 L 4,9 H 1 Z M 9.5,4.5 L 13.5,9.5 M 13.5,4.5 L 9.5,9.5");
     private static readonly Geometry StopSquareGeom = Geometry.Parse("M 3,3 H 11 V 11 H 3 Z");
     private static readonly Geometry SpeedResetGeom = Geometry.Parse("M 11.5,8.5 V 11.5 H 2.5 V 3 H 9.5 M 7.2,1 L 10,3 L 7.2,5");
+    private static readonly Geometry NormalizeGeom = Geometry.Parse("M 1,3 H 13 M 2.5,12 V 6.5 M 7,12 V 5 M 11.5,12 V 7.5");
     private static readonly Geometry PlayTriangleGeom = Geometry.Parse("M 4,2.5 L 11.5,7 L 4,11.5 Z");
 
     private static readonly Brush CardBg = ColorUtil.FrozenBrush(Color.FromRgb(0x1B, 0x20, 0x28));
@@ -124,7 +132,7 @@ public sealed class MixerWindow : Window
         var accentBrush = ColorUtil.FrozenBrush(spec.Accent);
         var card = new Border
         {
-            Width = 92,
+            Width = 104,
             Background = CardBg,
             BorderBrush = CardBorder,
             BorderThickness = new Thickness(1),
@@ -221,10 +229,10 @@ public sealed class MixerWindow : Window
             var btn = new Button
             {
                 Content = path,
-                Width = 24,
-                Height = 24,
+                Width = 22,
+                Height = 22,
                 Padding = new Thickness(0),
-                Margin = new Thickness(2, 0, 2, 0),
+                Margin = new Thickness(1.5, 0, 1.5, 0),
                 ToolTip = tip,
                 Focusable = false,
             };
@@ -259,6 +267,15 @@ public sealed class MixerWindow : Window
                 () => { spec.ResetSpeed(); SyncAll(); });
         }
 
+        Button? normBtn = null;
+        Path? normIcon = null;
+        if (spec.GetNormalize != null && spec.SetNormalize != null)
+        {
+            (normBtn, normIcon) = MakeIconButton(NormalizeGeom, fill: false,
+                "Нормализация громкости потока (LUFS)",
+                () => { spec.SetNormalize(!spec.GetNormalize()); SyncAll(); });
+        }
+
         if (spec.TestSound != null)
         {
             var (testBtn, _) = MakeIconButton(PlayTriangleGeom, fill: true,
@@ -282,6 +299,8 @@ public sealed class MixerWindow : Window
             StopIcon = stopIcon,
             SpeedBtn = speedBtn,
             SpeedIcon = speedIcon,
+            NormBtn = normBtn,
+            NormIcon = normIcon,
             LastMuted = !spec.GetMuted(), // форсируем первичную отрисовку состояния
         });
 
@@ -350,6 +369,33 @@ public sealed class MixerWindow : Window
                         ? $"Сбросить скорость в 100% (сейчас {pct}%)"
                         : "Скорость: 100% (клик — сброс)";
                 }
+            }
+
+            if (st.NormBtn != null && st.NormIcon != null && spec.GetNormalize != null)
+            {
+                bool on = spec.GetNormalize();
+                if (!st.NormInitialized || st.LastNorm != on)
+                {
+                    st.NormInitialized = true;
+                    st.LastNorm = on;
+                    var accent = ColorUtil.FrozenBrush(spec.Accent);
+                    st.NormIcon.Stroke = on ? accent : DimIcon;
+                    st.NormBtn.Opacity = on ? 1.0 : 0.7;
+                    if (on)
+                    {
+                        st.NormBtn.BorderBrush = accent;
+                        st.NormBtn.Background = ColorUtil.FrozenBrush(Color.FromArgb(0x28, spec.Accent.R, spec.Accent.G, spec.Accent.B));
+                    }
+                    else
+                    {
+                        st.NormBtn.ClearValue(BackgroundProperty);
+                        st.NormBtn.ClearValue(BorderBrushProperty);
+                    }
+                }
+                double target = spec.GetTargetLufs?.Invoke() ?? LoudnessAnalyzer.DefaultTargetLufs;
+                st.NormBtn.ToolTip = on
+                    ? $"Нормализация громкости: ВКЛ (цель {target:0.#} LUFS)"
+                    : $"Нормализация громкости: выкл. (цель {target:0.#} LUFS)";
             }
 
             st.Vu.Push(muted ? 0f : spec.GetPeak());

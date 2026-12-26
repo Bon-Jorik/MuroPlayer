@@ -91,6 +91,8 @@ public partial class AudioSettingsWindow : Window
         (s.ExtraFadeInMs, s.ExtraFadeOutMs) = (ReadMs(_extraIn), ReadMs(_extraOut));
         (s.LoopFadeInMs, s.LoopFadeOutMs) = (ReadMs(_loopIn), ReadMs(_loopOut));
         (s.ExtraPreservePitch, s.LoopPreservePitch) = (_extraPitch.IsChecked == true, _loopPitch.IsChecked == true);
+        (s.MainNormalize, s.ExtraNormalize, s.LoopNormalize) = (_mainNorm.IsChecked == true, _extraNorm.IsChecked == true, _loopNorm.IsChecked == true);
+        s.NormalizeTargetLufs = Math.Round(Math.Clamp(_normTargetSlider.Value, LoudnessAnalyzer.MinTargetLufs, LoudnessAnalyzer.MaxTargetLufs), 1);
         if (int.TryParse(_limit.Text.Trim(), out int limit)) s.MaxStreams = Math.Clamp(limit, 16, 32);
         if (int.TryParse(_playedDim.Text.Trim(), out int dimSec)) s.PlayedDimSeconds = Math.Clamp(dimSec, 0, 3600);
         s.PageHotkeys = HotkeyList.Normalize(_hotkeys.Text);
@@ -103,6 +105,16 @@ public partial class AudioSettingsWindow : Window
     private readonly TextBox _extraIn = new(), _extraOut = new(), _loopIn = new(), _loopOut = new(), _limit = new();
     private readonly TextBox _playedDim = new(), _hotkeys = new();
     private readonly CheckBox _extraPitch = new() { Content = "сохранять тон" }, _loopPitch = new() { Content = "сохранять тон" };
+    private readonly CheckBox _mainNorm = new() { Content = "Основной" }, _extraNorm = new() { Content = "Доп." }, _loopNorm = new() { Content = "Цикл" };
+    private readonly Slider _normTargetSlider = new()
+    {
+        Minimum = LoudnessAnalyzer.MinTargetLufs,
+        Maximum = LoudnessAnalyzer.MaxTargetLufs,
+        TickFrequency = 0.5,
+        IsSnapToTickEnabled = true,
+        Width = 190,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private readonly TextBox _headerText = new();
     private CheckBox[] _headerChecks = Array.Empty<CheckBox>();
@@ -176,6 +188,32 @@ public partial class AudioSettingsWindow : Window
         Row(StreamPanel, "Цикл: фейды вход/выход, мс", _loopIn, _loopOut, _loopPitch);
         Row(StreamPanel, "Лимит одновременных звуков", _limit,
             new TextBlock { Text = "(16–32)", Foreground = hintBrush, VerticalAlignment = VerticalAlignment.Center });
+
+        (_mainNorm.IsChecked, _extraNorm.IsChecked, _loopNorm.IsChecked) = (s.MainNormalize, s.ExtraNormalize, s.LoopNormalize);
+        Row(StreamPanel, "Нормализация громкости", _mainNorm, _extraNorm, _loopNorm);
+
+        _normTargetSlider.Value = Math.Clamp(s.NormalizeTargetLufs, LoudnessAnalyzer.MinTargetLufs, LoudnessAnalyzer.MaxTargetLufs);
+        var normTargetText = new TextBlock
+        {
+            Text = $"{_normTargetSlider.Value:0.0} LUFS",
+            Width = 74,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = hintBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _normTargetSlider.ValueChanged += (_, _) =>
+        {
+            s.NormalizeTargetLufs = Math.Round(_normTargetSlider.Value, 1);
+            normTargetText.Text = $"{s.NormalizeTargetLufs:0.0} LUFS";
+        };
+        Row(StreamPanel, "Целевой уровень (LUFS)", _normTargetSlider, normTargetText);
+        StreamPanel.Children.Add(new TextBlock
+        {
+            Text = "Анализ громкости (LUFS + пик) идёт в фоне с защитой от клиппинга до -1 dBFS. -14 LUFS — стандарт, -12 — громче, -16 — мягче.",
+            Foreground = hintBrush,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+        });
 
         _headerText.Width = 160;
         _headerText.Text = s.HeaderText;

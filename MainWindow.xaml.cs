@@ -72,6 +72,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _deviceTimer;
     private readonly MainStream _main = new();
     private readonly SoundCache _cache = new();
+    private readonly LoudnessQueue _loudness = new();
     private readonly StringBuilder _statusBuilder = new(160);
     private readonly List<PlayingInfo> _playingBuffer = new(8);
     private readonly HashSet<Guid> _playingMainIds = new();
@@ -130,6 +131,13 @@ public partial class MainWindow : Window
         _audioTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
         _audioTimer.Tick += (_, _) => { _main.Update(); _extra.Update(); _loop.Update(); };
         _audioTimer.Start();
+
+        _loudness.BlockAnalyzed += _ => Dispatcher.BeginInvoke(() =>
+        {
+            _main.RefreshGains();
+            _extra.RefreshGains();
+            _loop.RefreshGains();
+        });
 
         _deviceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _deviceTimer.Tick += (_, _) => CheckOutputDevice();
@@ -899,6 +907,7 @@ public partial class MainWindow : Window
         _main.DefaultFadeInMs = s.MainFadeInMs;
         _main.DefaultFadeOutMs = s.MainFadeOutMs;
         _main.Crossfade = s.Crossfade;
+        _main.SetNormalization(s.MainNormalize, s.NormalizeTargetLufs);
         ApplyStreamSettings();
         ApplyHeader();
         UiSounds.WarmUp();
@@ -966,6 +975,7 @@ public partial class MainWindow : Window
         }
         _cache.Retain(page.Blocks.Select(b => b.Id));
         _cache.Prepare(page.Blocks);
+        _loudness.Prepare(page.Blocks);
     }
 
     private void PlayBlock(SoundBlock block)
@@ -995,13 +1005,9 @@ public partial class MainWindow : Window
 
     private void OnMapEmptyClicked()
     {
+        // В режиме плеера ЛКМ по пустому месту безопасен (возврат фокуса из других окон / промах мимо блока не глушит звук).
         if (_editMode)
-        {
             _preview.Stop();
-            return;
-        }
-        if (StreamFor(Keyboard.Modifiers) is { } stream) stream.Stop();
-        else _main.Stop();
     }
 
     private void OnMapRightPressed(SoundBlock? block)
@@ -1009,12 +1015,17 @@ public partial class MainWindow : Window
         if (_editMode) return;
         if (StreamFor(Keyboard.Modifiers) is { } stream)
         {
-            // По ТЗ: Shift+ПКМ и Ctrl+ПКМ останавливают блок (или весь поток при клике мимо) с фейдом.
+            // Shift+ПКМ и Ctrl+ПКМ останавливают блок (или весь поток при клике мимо) с фейдом.
             stream.Stop(block);
             return;
         }
-        if (block == null) return;
-        // Обычный ПКМ: только по блоку, который сейчас играет или стоит на паузе.
+        if (block == null)
+        {
+            // ПКМ по пустому месту останавливает основной поток с фейдом (единообразно с Shift/Ctrl+ПКМ).
+            _main.Stop();
+            return;
+        }
+        // Обычный ПКМ по играющему/на паузе блоку основного потока — мгновенная пауза/продолжение.
         if (block.Id != _main.CurrentBlock?.Id) return;
         _main.TogglePause(withFade: false);
     }
@@ -1776,6 +1787,9 @@ public partial class MainWindow : Window
                 StopWithFade = () => _main.Stop(),
                 GetSpeed = () => _main.Speed,
                 ResetSpeed = () => _main.SetSpeed(1.0),
+                GetNormalize = () => _main.Normalize,
+                SetNormalize = on => { s.MainNormalize = on; _main.SetNormalization(on, s.NormalizeTargetLufs); },
+                GetTargetLufs = () => s.NormalizeTargetLufs,
             },
             new()
             {
@@ -1792,6 +1806,9 @@ public partial class MainWindow : Window
                 StopWithFade = () => _extra.Stop(null),
                 GetSpeed = () => _extra.Speed,
                 ResetSpeed = () => _extra.SetSpeed(1.0),
+                GetNormalize = () => _extra.Normalize,
+                SetNormalize = on => { s.ExtraNormalize = on; _extra.SetNormalization(on, s.NormalizeTargetLufs); },
+                GetTargetLufs = () => s.NormalizeTargetLufs,
             },
             new()
             {
@@ -1808,6 +1825,9 @@ public partial class MainWindow : Window
                 StopWithFade = () => _loop.Stop(null),
                 GetSpeed = () => _loop.Speed,
                 ResetSpeed = () => _loop.SetSpeed(1.0),
+                GetNormalize = () => _loop.Normalize,
+                SetNormalize = on => { s.LoopNormalize = on; _loop.SetNormalization(on, s.NormalizeTargetLufs); },
+                GetTargetLufs = () => s.NormalizeTargetLufs,
             },
             new()
             {
@@ -1900,6 +1920,7 @@ public partial class MainWindow : Window
         _audioTimer.Stop();
         _deviceTimer.Stop();
         StopEverything();
+        _loudness.Dispose();
         _cache.Dispose();
     }
 }

@@ -111,6 +111,8 @@ public static class MuroPackage
                             EndMs = srcBlock.EndMs,
                             FadeInMs = srcBlock.FadeInMs,
                             FadeOutMs = srcBlock.FadeOutMs,
+                            LoudnessLufs = srcBlock.LoudnessLufs,
+                            PeakLevel = srcBlock.PeakLevel,
                         };
 
                         if (string.IsNullOrWhiteSpace(srcBlock.FilePath) || !File.Exists(srcBlock.FilePath))

@@ -623,6 +623,48 @@ internal static class Program
             multi.HardStopAll();
         });
 
+        Test("LoudnessAnalyzer & Stream Normalization: BS.1770 LUFS, peak protection & live toggle", () =>
+        {
+            // Генерируем тихий (-26 dB) и громкий (-8 dB) стерео-синусы 1 кГц длиной 1 с (48 кГц)
+            const int sr = 48000;
+            float[] MakeSine(float amp)
+            {
+                var buf = new float[sr * 2];
+                for (int i = 0; i < sr; i++)
+                {
+                    float s = amp * MathF.Sin(2f * MathF.PI * 1000f * i / sr);
+                    buf[i * 2] = s;
+                    buf[i * 2 + 1] = s;
+                }
+                return buf;
+            }
+
+            var quiet = LoudnessAnalyzer.AnalyzePcm(MakeSine(0.05f), 2, sr);
+            var loud = LoudnessAnalyzer.AnalyzePcm(MakeSine(0.50f), 2, sr);
+            Assert(quiet.HasValue && loud.HasValue, "AnalyzePcm should return valid loudness");
+            double diff = loud!.Value.Lufs - quiet!.Value.Lufs;
+            Assert(Math.Abs(diff - 20.0) < 0.3, $"Expected ~20 dB difference for 10x amplitude, got {diff:0.00} dB");
+            Assert(Math.Abs(loud.Value.Peak - 0.50) < 0.01, $"Peak mismatch: {loud.Value.Peak}");
+
+            // Защита от клиппинга: тихий трек с высоким пиком (0.9) не должен клипповать выше -1 dBFS (~0.891)
+            float safeGain = LoudnessAnalyzer.ComputeGain(-26.0, 0.90, -14.0);
+            Assert(safeGain * 0.90f <= 0.892f, $"Peak ceiling violated: gain={safeGain}");
+
+            // Проверка живого переключения нормализации на играющем потоке
+            var stream = new MainStream();
+            stream.SetVolume(0.5f);
+            var block = new SoundBlock { Name = "Quiet", Volume = 1.0, LoudnessLufs = -20.0, PeakLevel = 0.2 };
+            var player = new FakePlayable();
+            stream.Play(block, player);
+            Assert(Math.Abs(player.Gain - 1.0f) < 1e-3f, "Norm off should use manual gain 1.0");
+
+            stream.SetNormalization(true, -14.0); // +6 dB (~2.0x), безопасно при пике 0.2
+            Assert(player.Gain > 1.9f && player.Gain < 2.1f, $"Live norm ON should boost gain ~2x, got {player.Gain}");
+
+            stream.SetNormalization(false, -14.0);
+            Assert(Math.Abs(player.Gain - 1.0f) < 1e-3f, "Live norm OFF should restore manual gain 1.0");
+        });
+
         Console.WriteLine();
         Console.WriteLine($"Итого: прошло {_passed}, упало {_failed}.");
         return _failed == 0 ? 0 : 1;

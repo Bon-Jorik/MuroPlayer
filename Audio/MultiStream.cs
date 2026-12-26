@@ -12,6 +12,8 @@ public sealed class MultiStream
     public StreamKind Kind { get; }
     public float Volume { get; private set; } = 0.5f;
     public bool IsMuted { get; private set; }
+    public bool Normalize { get; private set; }
+    public double TargetLufs { get; private set; } = LoudnessAnalyzer.DefaultTargetLufs;
     public double Speed { get; private set; } = 1.0;
     public int DefaultFadeInMs { get; set; }
     public int DefaultFadeOutMs { get; set; } = 500;
@@ -24,6 +26,13 @@ public sealed class MultiStream
     private int FadeOut(SoundBlock b) => Math.Max(0, b.FadeOutMs ?? DefaultFadeOutMs);
 
     public bool Contains(SoundBlock block) => _items.Any(i => i.Block.Id == block.Id);
+
+    private float GainFor(SoundBlock block)
+    {
+        float manual = (float)Math.Clamp(block.Volume, 0.0, 2.0);
+        float norm = Normalize ? LoudnessAnalyzer.ComputeGain(block.LoudnessLufs, block.PeakLevel, TargetLufs) : 1f;
+        return Math.Clamp(manual * norm, 0f, 4f);
+    }
 
     /// <summary>Уже играющий блок запускается сначала (open не вызывается).</summary>
     public void Play(SoundBlock block, Func<IPlayable> open)
@@ -42,7 +51,7 @@ public sealed class MultiStream
             _items.Add((block, player));
         }
         player.Loop = Kind == StreamKind.Loop;
-        player.Gain = (float)Math.Clamp(block.Volume, 0.0, 2.0);
+        player.Gain = GainFor(block);
         player.Volume = IsMuted ? 0f : Volume;
         player.Speed = Speed;
         Prepare?.Invoke(player);
@@ -91,6 +100,19 @@ public sealed class MultiStream
         IsMuted = muted;
         float eff = IsMuted ? 0f : Volume;
         foreach (var i in _items) i.Player.Volume = eff;
+    }
+
+    public void SetNormalization(bool enabled, double targetLufs)
+    {
+        Normalize = enabled;
+        TargetLufs = Math.Clamp(targetLufs, LoudnessAnalyzer.MinTargetLufs, LoudnessAnalyzer.MaxTargetLufs);
+        RefreshGains();
+    }
+
+    public void RefreshGains()
+    {
+        foreach (var (block, player) in _items)
+            player.Gain = GainFor(block);
     }
 
     public void SetSpeed(double speed)

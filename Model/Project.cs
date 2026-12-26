@@ -28,6 +28,16 @@ public sealed class SoundBlock
     public int? FadeInMs { get; set; }
     public int? FadeOutMs { get; set; }
 
+    /// <summary>Кэш фонового анализа громкости (ITU-R BS.1770 LUFS и линейный пик) для нормализации.</summary>
+    public double? LoudnessLufs { get; set; }
+    public double? PeakLevel { get; set; }
+
+    public void InvalidateLoudness()
+    {
+        LoudnessLufs = null;
+        PeakLevel = null;
+    }
+
     public SoundBlock Clone()
     {
         var copy = (SoundBlock)MemberwiseClone();
