@@ -37,6 +37,8 @@ public sealed partial class MapControl : FrameworkElement
     private static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
 
     private static readonly Color DefaultFill = Color.FromRgb(0x23, 0x2A, 0x33);
+    private static readonly Color DefaultZoneColor = Color.FromRgb(0x52, 0x67, 0x7E);
+    private const double ZoneHeaderHeight = 18;
     private static SolidColorBrush BgBrush = MakeBrush(Color.FromRgb(0x10, 0x13, 0x18));
     private static readonly SolidColorBrush LightText = MakeBrush(Color.FromRgb(0xE6, 0xE6, 0xE6));
     private static readonly SolidColorBrush DarkText = MakeBrush(Color.FromRgb(0x10, 0x13, 0x18));
@@ -60,6 +62,7 @@ public sealed partial class MapControl : FrameworkElement
     private static readonly Pen PausedPen = MakePen(Color.FromRgb(0xE0, 0xD0, 0x40), 2);
 
     private static readonly Dictionary<Color, SolidColorBrush> BrushCache = new();
+    private static readonly Dictionary<Color, Pen> ZonePenCache = new();
 
     private static SolidColorBrush BrushFor(Color color)
     {
@@ -71,7 +74,18 @@ public sealed partial class MapControl : FrameworkElement
         return brush;
     }
 
+    private static Pen ZonePenFor(Color color)
+    {
+        if (!ZonePenCache.TryGetValue(color, out var pen))
+        {
+            pen = MakePen(color, 1.5);
+            ZonePenCache[color] = pen;
+        }
+        return pen;
+    }
+
     private IReadOnlyList<SoundBlock> _blocks = Array.Empty<SoundBlock>();
+    private IReadOnlyList<MapZone> _zones = Array.Empty<MapZone>();
     private readonly Dictionary<Guid, SoundBlock> _byId = new();
     private readonly Dictionary<Guid, long> _played = new();
     private readonly HashSet<Guid> _errorIds = new();
@@ -128,6 +142,7 @@ public sealed partial class MapControl : FrameworkElement
             CancelDrag();
             _showOrigin = value;
             _selected.Clear();
+            _selectedZone = null;
             Cursor = null;
             InvalidateVisual();
         }
@@ -200,11 +215,16 @@ public sealed partial class MapControl : FrameworkElement
         InvalidateVisual();
     }
 
-    public void SetBlocks(IReadOnlyList<SoundBlock>? blocks, double viewX, double viewY, double zoom)
+    public void SetBlocks(IReadOnlyList<SoundBlock>? blocks, double viewX, double viewY, double zoom, IReadOnlyList<MapZone>? zones = null)
     {
         CancelDrag();
-        if (!ReferenceEquals(blocks, _blocks)) _selected.Clear();
+        if (!ReferenceEquals(blocks, _blocks))
+        {
+            _selected.Clear();
+            _selectedZone = null;
+        }
         _blocks = blocks ?? Array.Empty<SoundBlock>();
+        _zones = zones ?? Array.Empty<MapZone>();
         _viewX = viewX;
         _viewY = viewY;
         _zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
@@ -212,13 +232,28 @@ public sealed partial class MapControl : FrameworkElement
         InvalidateBlocks();
     }
 
-    /// <summary>Содержимое страницы изменилось (добавили, удалили, переименовали блоки).</summary>
+    /// <summary>Прокручивает карту так, чтобы указанный блок оказался в центре видимой области.</summary>
+    public void CenterOn(SoundBlock block)
+    {
+        if (!_byId.ContainsKey(block.Id)) return;
+        double cx = (block.X + block.Width * 0.5) * Cell * _zoom;
+        double cy = (block.Y + block.Height * 0.5) * Cell * _zoom;
+        double w = ActualWidth > 10 ? ActualWidth : 800;
+        double h = ActualHeight > 10 ? ActualHeight : 500;
+        _viewX = w * 0.5 - cx;
+        _viewY = h * 0.5 - cy;
+        ViewMoved();
+    }
+
+    /// <summary>Содержимое страницы изменилось (добавили, удалили, переименовали блоки или рамки).</summary>
     public void InvalidateBlocks()
     {
         _byId.Clear();
         foreach (var block in _blocks)
             _byId[block.Id] = block;
         _selected.RemoveWhere(b => !_byId.ContainsKey(b.Id));
+        if (_selectedZone != null && !_zones.Contains(_selectedZone))
+            _selectedZone = null;
         _world = null;
         InvalidateVisual();
     }
@@ -241,6 +276,34 @@ public sealed partial class MapControl : FrameworkElement
 
         using (DrawingContext dc = group.Open())
         {
+            // Сначала рисуем фоновые рамки-зоны, чтобы звуковые блоки всегда оставались поверх них.
+            for (int zi = 0; zi < _zones.Count; zi++)
+            {
+                var zone = _zones[zi];
+                var zRect = new Rect(zone.X * Cell + 1, zone.Y * Cell + 1,
+                    Math.Max(4 * Cell - 2, zone.Width * Cell - 2), Math.Max(3 * Cell - 2, zone.Height * Cell - 2));
+                Color zColor = ColorUtil.TryParse(zone.Color) ?? DefaultZoneColor;
+
+                dc.DrawRectangle(BrushFor(WithAlpha(zColor, 0x16)), ZonePenFor(zColor), zRect);
+
+                double hdrH = Math.Min(ZoneHeaderHeight, zRect.Height);
+                var hdrRect = new Rect(zRect.X, zRect.Y, zRect.Width, hdrH);
+                dc.DrawRectangle(BrushFor(WithAlpha(zColor, 0x42)), null, hdrRect);
+                dc.DrawRectangle(BrushFor(zColor), null, new Rect(zRect.X, zRect.Y, 3, hdrH));
+
+                if (!string.IsNullOrWhiteSpace(zone.Title) && zRect.Width > 16)
+                {
+                    var label = new FormattedText(zone.Title, CultureInfo.CurrentUICulture,
+                        FlowDirection.LeftToRight, BlockTypeface, 11, LightText, ppd)
+                    {
+                        MaxTextWidth = Math.Max(1, zRect.Width - 12),
+                        MaxLineCount = 1,
+                        Trimming = TextTrimming.CharacterEllipsis,
+                    };
+                    dc.DrawText(label, new Point(zRect.X + 7, zRect.Y + Math.Max(0, (hdrH - label.Height) / 2)));
+                }
+            }
+
             for (int index = 0; index < _blocks.Count; index++)
             {
                 var block = _blocks[index];
@@ -505,6 +568,11 @@ public sealed partial class MapControl : FrameworkElement
             maxX = Math.Max(maxX, (b.X + b.Width) * Cell * _zoom);
             maxY = Math.Max(maxY, (b.Y + b.Height) * Cell * _zoom);
         }
+        foreach (var z in _zones)
+        {
+            maxX = Math.Max(maxX, (z.X + z.Width) * Cell * _zoom);
+            maxY = Math.Max(maxY, (z.Y + z.Height) * Cell * _zoom);
+        }
         _viewX = Math.Clamp(_viewX, -(maxX + 200), 0);
         _viewY = Math.Clamp(_viewY, -(maxY + 200), 0);
     }
@@ -536,7 +604,7 @@ public sealed partial class MapControl : FrameworkElement
         _leftDown = e.GetPosition(this);
         if (_showOrigin)
         {
-            EditDown(_leftDown);
+            EditDown(_leftDown, e.ClickCount);
             return;
         }
         CaptureIfNeeded();

@@ -118,7 +118,99 @@ public sealed class AboutWindow : Window
             FontFamily = new FontFamily("Consolas"),
             Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0x9A, 0xA5, 0xB1)),
             HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 12),
         });
+
+        var checkBtn = new Button
+        {
+            Content = "Проверить обновления",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Padding = new Thickness(14, 5, 14, 5),
+            Margin = new Thickness(0),
+        };
+        var updateStatus = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0x9A, 0xA5, 0xB1)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed,
+        };
+
+        CancellationTokenSource? updateCts = null;
+        checkBtn.Click += async (_, _) =>
+        {
+            updateCts?.Cancel();
+            updateCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            updateCts = cts;
+
+            checkBtn.IsEnabled = false;
+            updateStatus.Inlines.Clear();
+            updateStatus.Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0x9A, 0xA5, 0xB1));
+            updateStatus.Text = "Проверка обновлений…";
+            updateStatus.Visibility = Visibility.Visible;
+
+            try
+            {
+                var res = await UpdateChecker.CheckAsync(GetAppVersion(), cts.Token);
+                if (cts.IsCancellationRequested) return;
+
+                updateStatus.Inlines.Clear();
+                if (res.Status == UpdateCheckStatus.UpToDate)
+                {
+                    updateStatus.Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0x5F, 0xB3, 0x6A));
+                    updateStatus.Text = $"Установлена актуальная версия (v{res.LatestVersion})";
+                }
+                else if (res.Status == UpdateCheckStatus.UpdateAvailable && res.ReleaseUrl != null)
+                {
+                    updateStatus.Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0xF0, 0x9A, 0x3E));
+                    updateStatus.Inlines.Add(new Run($"Доступна версия v{res.LatestVersion} — "));
+                    var relLink = new Hyperlink(new Run("открыть релиз"))
+                    {
+                        NavigateUri = new Uri(res.ReleaseUrl),
+                        Foreground = linkBrush,
+                        ToolTip = res.ReleaseUrl,
+                    };
+                    relLink.SetResourceReference(CursorProperty, "HandCursor");
+                    relLink.MouseEnter += (_, _) => relLink.Foreground = linkHoverBrush;
+                    relLink.MouseLeave += (_, _) => relLink.Foreground = linkBrush;
+                    relLink.RequestNavigate += (_, args) =>
+                    {
+                        try
+                        {
+                            UiSounds.Play(UiSoundKind.Click);
+                            Process.Start(new ProcessStartInfo(args.Uri.AbsoluteUri) { UseShellExecute = true });
+                        }
+                        catch (Exception ex) { AppLogger.Error("AboutWindow.OpenRelease", ex); }
+                        args.Handled = true;
+                    };
+                    updateStatus.Inlines.Add(relLink);
+                }
+                else
+                {
+                    updateStatus.Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0x9A, 0xA5, 0xB1));
+                    updateStatus.Text = "Не удалось связаться с GitHub (нет сети или таймаут)";
+                }
+            }
+            catch (OperationCanceledException) { }
+            finally
+            {
+                if (!cts.IsCancellationRequested) checkBtn.IsEnabled = true;
+            }
+        };
+
+        Closed += (_, _) =>
+        {
+            updateCts?.Cancel();
+            updateCts?.Dispose();
+            updateCts = null;
+        };
+
+        root.Children.Add(checkBtn);
+        root.Children.Add(updateStatus);
 
         Content = root;
         WindowChromeHelper.Apply(this, allowMinimize: false, closeOnEscape: true);

@@ -21,10 +21,11 @@ public partial class MainWindow
     private string? _takenColor;
     private (int X, int Y)? _addAt;
 
-    private void ShowMapMenu(SoundBlock? block, (int X, int Y) cell)
+    private void ShowMapMenu(SoundBlock? block, MapZone? zone, (int X, int Y) cell)
     {
         if (CurrentPage is not { } page) return;
         if (block != null && !Map.Selected.Contains(block)) Map.Select(new[] { block });
+        else if (block == null && zone != null) Map.SelectZone(zone);
 
         var menu = new ContextMenu();
         MenuItem Item(string header, Action action, bool enabled = true)
@@ -35,6 +36,28 @@ public partial class MainWindow
             return item;
         }
         void Line() => menu.Items.Add(new Separator());
+
+        if (block == null && zone != null)
+        {
+            Item("Переименовать рамку…", () => RenameZone(page, zone));
+            var zColors = new MenuItem { Header = "Цвет рамки" };
+            foreach (var (name, value) in Palette)
+            {
+                var sub = new MenuItem { Header = name };
+                sub.Click += (_, _) => ChangeZone(page, zone, () => zone.Color = value);
+                zColors.Items.Add(sub);
+            }
+            menu.Items.Add(zColors);
+            Item("Другой цвет рамки…", () =>
+            {
+                if (ColorWindow.Ask(this, zone.Color) is { } color) ChangeZone(page, zone, () => zone.Color = color);
+            });
+            Line();
+            Item("Удалить рамку", () => DeleteZone(page, zone));
+            menu.PlacementTarget = Map;
+            menu.IsOpen = true;
+            return;
+        }
 
         if (block != null)
         {
@@ -70,16 +93,30 @@ public partial class MainWindow
                 var (w, h) = (block.Width, block.Height);
                 Change(page, b => (b.Width, b.Height) = (w, h));
             });
-            Item("Выровнять столбиком", () => AlignSelectedColumn(page));
+            var alignMenu = new MenuItem { Header = "Выровнять" };
+            void AddAlign(string title, Action act)
+            {
+                var sub = new MenuItem { Header = title };
+                sub.Click += (_, _) => act();
+                alignMenu.Items.Add(sub);
+            }
+            AddAlign("Столбиком по левому краю", () => AlignSelectedColumnLeft(page));
+            AddAlign("Столбиком по центру", () => AlignSelectedColumnCenter(page));
+            AddAlign("Столбиком по правому краю", () => AlignSelectedColumnRight(page));
+            alignMenu.Items.Add(new Separator());
+            AddAlign("По ширине самого широкого", () => MatchSelectedMaxWidth(page));
+            menu.Items.Add(alignMenu);
+            Item("Поместить в рамку…", () => AddZoneWrappingSelection(page));
         }
         Line();
         Item("Добавить файлы…", () => AddAt(cell, () => AddFilesButton_Click(this, new RoutedEventArgs())));
         Item("Добавить папку…", () => AddAt(cell, () => AddFolderButton_Click(this, new RoutedEventArgs())));
         if (block == null)
         {
+            Item("Добавить рамку…", () => AddZoneAt(page, cell));
             Item("К началу карты", () =>
             {
-                Map.SetBlocks(page.Blocks, 0, 0, 1);
+                Map.SetBlocks(page.Blocks, 0, 0, 1, page.Zones);
                 OnMapViewChanged();
             });
             if (Map.HasPlayedMarks)
@@ -90,11 +127,110 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
-    private void AlignSelectedColumn(SoundPage page)
+    private void AddZoneAt(SoundPage page, (int X, int Y) cell)
+    {
+        string? title = InputDialog.Ask(this, "Новая рамка-зона", "Подпись рамки:", "Секция");
+        if (title == null) return;
+        var zone = new MapZone
+        {
+            Title = title.Trim(),
+            X = Math.Max(0, cell.X),
+            Y = Math.Max(0, cell.Y),
+            Width = 20,
+            Height = 12,
+        };
+        _history.AddZone(page, zone);
+        MarkDirty();
+        RefreshMapOnly();
+        Map.SelectZone(zone);
+        SetStatus($"Добавлена рамка «{zone.Title}» (Shift + тянуть заголовок двигает вместе с блоками)");
+    }
+
+    private void AddZoneWrappingSelection(SoundPage page)
+    {
+        if (Map.Selected.Count == 0)
+        {
+            AddZoneAt(page, (1, 1));
+            return;
+        }
+        string? title = InputDialog.Ask(this, "Новая рамка-зона", "Подпись рамки:", "Секция");
+        if (title == null) return;
+
+        int minX = Map.Selected.Min(b => b.X);
+        int minY = Map.Selected.Min(b => b.Y);
+        int maxX = Map.Selected.Max(b => b.X + b.Width);
+        int maxY = Map.Selected.Max(b => b.Y + b.Height);
+
+        int zx = Math.Max(0, minX - 1);
+        int zy = Math.Max(0, minY - 2);
+        int zw = Math.Max(4, (maxX + 1) - zx);
+        int zh = Math.Max(3, (maxY + 1) - zy);
+
+        var zone = new MapZone
+        {
+            Title = title.Trim(),
+            X = zx,
+            Y = zy,
+            Width = zw,
+            Height = zh,
+        };
+        _history.AddZone(page, zone);
+        MarkDirty();
+        RefreshMapOnly();
+        Map.SelectZone(zone);
+        SetStatus($"Добавлена рамка «{zone.Title}» (Shift + тянуть заголовок двигает вместе с блоками)");
+    }
+
+    private void RenameZone(SoundPage page, MapZone zone)
+    {
+        string? title = InputDialog.Ask(this, "Подпись рамки", "Название секции:", zone.Title);
+        if (title == null) return;
+        ChangeZone(page, zone, () => zone.Title = title.Trim());
+    }
+
+    private void ChangeZone(SoundPage page, MapZone zone, Action apply)
+    {
+        _history.ChangeZone(page, zone, apply);
+        MarkDirty();
+        RefreshMapOnly();
+    }
+
+    private void DeleteZone(SoundPage page, MapZone zone)
+    {
+        _history.DeleteZone(page, zone);
+        Map.SelectZone(null);
+        MarkDirty();
+        RefreshMapOnly();
+        SetStatus($"Рамка «{zone.Title}» удалена (Ctrl+Z вернёт)");
+    }
+
+    private void AlignSelectedColumnLeft(SoundPage page)
     {
         if (Map.Selected.Count == 0) return;
         int x = Map.Selected.Min(b => b.X), y = Map.Selected.Min(b => b.Y);
         Change(page, b => { b.X = x; b.Y = y; y += b.Height + 1; });
+    }
+
+    private void AlignSelectedColumnCenter(SoundPage page)
+    {
+        if (Map.Selected.Count == 0) return;
+        double center = (Map.Selected.Min(b => b.X) + Map.Selected.Max(b => b.X + b.Width)) * 0.5;
+        int y = Map.Selected.Min(b => b.Y);
+        Change(page, b => { b.X = Math.Max(0, (int)Math.Round(center - b.Width * 0.5)); b.Y = y; y += b.Height + 1; });
+    }
+
+    private void AlignSelectedColumnRight(SoundPage page)
+    {
+        if (Map.Selected.Count == 0) return;
+        int right = Map.Selected.Max(b => b.X + b.Width), y = Map.Selected.Min(b => b.Y);
+        Change(page, b => { b.X = Math.Max(0, right - b.Width); b.Y = y; y += b.Height + 1; });
+    }
+
+    private void MatchSelectedMaxWidth(SoundPage page)
+    {
+        if (Map.Selected.Count == 0) return;
+        int maxW = Map.Selected.Max(b => b.Width);
+        Change(page, b => b.Width = maxW);
     }
 
     private void AddAt((int X, int Y) cell, Action add)
@@ -148,7 +284,12 @@ public partial class MainWindow
 
     private void DeleteSelected()
     {
-        if (CurrentPage is not { } page || Map.Selected.Count == 0) return;
+        if (CurrentPage is not { } page) return;
+        if (Map.Selected.Count == 0)
+        {
+            if (Map.SelectedZone is { } zone) DeleteZone(page, zone);
+            return;
+        }
         int count = Map.Selected.Count;
         _history.Delete(page, Map.Selected.ToList());
         MarkDirty();

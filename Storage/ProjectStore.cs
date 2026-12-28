@@ -139,6 +139,7 @@ public static class ProjectStore
         foreach (var page in project.Pages)
         {
             page.Blocks ??= new List<SoundBlock>();
+            page.Zones ??= new List<MapZone>();
             if (string.IsNullOrWhiteSpace(page.Name)) page.Name = "Страница";
             foreach (var block in page.Blocks)
             {
@@ -204,6 +205,7 @@ public static class ProjectStore
                 ViewY = page.ViewY,
                 Zoom = page.Zoom,
                 Blocks = new List<SoundBlock>(page.Blocks.Count),
+                Zones = new List<MapZone>(page.Zones.Count),
             };
             foreach (var b in page.Blocks)
             {
@@ -222,6 +224,21 @@ public static class ProjectStore
                     EndMs = b.EndMs,
                     FadeInMs = b.FadeInMs,
                     FadeOutMs = b.FadeOutMs,
+                    LoudnessLufs = b.LoudnessLufs,
+                    PeakLevel = b.PeakLevel,
+                });
+            }
+            foreach (var z in page.Zones)
+            {
+                pageCopy.Zones.Add(new MapZone
+                {
+                    Id = z.Id,
+                    Title = z.Title,
+                    X = z.X,
+                    Y = z.Y,
+                    Width = z.Width,
+                    Height = z.Height,
+                    Color = z.Color,
                 });
             }
             copy.Pages.Add(pageCopy);

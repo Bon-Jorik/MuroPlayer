@@ -665,6 +665,109 @@ internal static class Program
             Assert(Math.Abs(player.Gain - 1.0f) < 1e-3f, "Live norm OFF should restore manual gain 1.0");
         });
 
+        Test("MapZone: Undo/Redo (add, edit, Shift-move with blocks, delete) & .muro round-trip", () =>
+        {
+            var page = new SoundPage { Name = "Акт 1" };
+            var blk = new SoundBlock { Name = "Трек", X = 4, Y = 5, Width = 10, Height = 3 };
+            page.Blocks.Add(blk);
+
+            var hist = new EditHistory();
+            var zone = new MapZone { Title = "Фанфары", X = 2, Y = 2, Width = 16, Height = 10, Color = "#2F5A8E" };
+            hist.AddZone(page, zone);
+            Assert(page.Zones.Count == 1, "Zone should be added");
+
+            hist.ChangeZone(page, zone, () => { zone.Title = "Начало"; zone.Color = "#B5651D"; });
+            Assert(zone.Title == "Начало" && zone.Color == "#B5651D", "Zone change failed");
+
+            // Имитируем Shift+перетаскивание рамки вместе с блоком внутри
+            var oldZ = BlockRect.Of(zone);
+            var oldB = BlockRect.Of(blk);
+            zone.X += 5; zone.Y += 3;
+            blk.X += 5; blk.Y += 3;
+            hist.ZoneGeometry(page, zone, oldZ, new[] { (blk, oldB) });
+
+            Assert(hist.Undo(page) && zone.X == 2 && blk.X == 4, "Undo Shift-move should restore both zone and block");
+            Assert(hist.Redo(page) && zone.X == 7 && blk.X == 9, "Redo Shift-move should reapply both");
+            Assert(hist.Undo(page) && hist.Undo(page) && zone.Title == "Фанфары" && zone.Color == "#2F5A8E", "Undo ChangeZone failed");
+
+            hist.DeleteZone(page, zone);
+            Assert(page.Zones.Count == 0, "Zone should be deleted");
+            Assert(hist.Undo(page) && page.Zones.Count == 1 && page.Zones[0].Title == "Фанфары", "Undo DeleteZone failed");
+
+            // Проверка переноса рамок в .muro
+            string tempDir = Path.Combine(Path.GetTempPath(), "MuroPlayer_ZoneMuro_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var proj = new Project { Name = "ЗоныТест" };
+                proj.Pages.Add(page);
+                string pkg = Path.Combine(tempDir, "zones.muro");
+                MuroPackage.Export(proj, pkg);
+                var imp = MuroPackage.Import(pkg, Path.Combine(tempDir, "OUT"));
+                var loaded = ProjectStore.Load(imp.ProjectFilePath, out _);
+                Assert(loaded.Pages[0].Zones.Count == 1, "Zone should round-trip through .muro");
+                var lz = loaded.Pages[0].Zones[0];
+                Assert(lz.Title == "Фанфары" && lz.Color == "#2F5A8E" && lz.X == 2 && lz.Width == 16, "Zone properties mismatch");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+
+        Test("PreConcertChecker: detects missing file, corrupt decode, bad trim, zero volume & silence", () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "MuroPlayer_PreCheck_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string okFile = Path.Combine(tempDir, "ok.wav");
+                string badFile = Path.Combine(tempDir, "corrupt.mp3");
+                string silentFile = Path.Combine(tempDir, "silent.wav");
+                File.WriteAllBytes(okFile, UiSounds.SynthesizeWav(UiSoundKind.Save));
+                File.WriteAllBytes(badFile, new byte[] { 1, 2, 3, 4 });
+                File.WriteAllBytes(silentFile, new byte[] { 0, 0, 0, 0 });
+
+                var page = new SoundPage { Name = "Сцена" };
+                page.Blocks.Add(new SoundBlock { Name = "Нормальный", FilePath = okFile });
+                page.Blocks.Add(new SoundBlock { Name = "Нет файла", FilePath = Path.Combine(tempDir, "nope.mp3") });
+                page.Blocks.Add(new SoundBlock { Name = "Битый кодек", FilePath = badFile });
+                page.Blocks.Add(new SoundBlock { Name = "Обрезка мимо", FilePath = okFile, StartMs = 15000 });
+                page.Blocks.Add(new SoundBlock { Name = "Тишина", FilePath = silentFile });
+                page.Blocks.Add(new SoundBlock { Name = "Громкость 0", FilePath = okFile, Volume = 0.0 });
+                var proj = new Project { Name = "Концерт" };
+                proj.Pages.Add(page);
+
+                AudioInspectResult FakeInspect(string path, int startMs, int endMs, CancellationToken _)
+                {
+                    if (path == badFile) return new AudioInspectResult(false, 41, 0, null);
+                    if (path == silentFile) return new AudioInspectResult(true, 0, 3.0, null);
+                    return new AudioInspectResult(true, 0, 5.0, new LoudnessInfo(-14.2, 0.72));
+                }
+
+                var report = PreConcertChecker.Run(proj, activeOutputDevice: 1, CancellationToken.None, customInspector: FakeInspect);
+                Assert(report.TotalBlocks == 6, $"Expected 6 blocks, got {report.TotalBlocks}");
+                Assert(report.MissingFileCount == 1, $"Expected 1 missing file, got {report.MissingFileCount}");
+                Assert(report.ErrorCount == 3, $"Expected 3 errors (missing, corrupt, bad trim), got {report.ErrorCount}");
+                Assert(report.WarningCount == 2, $"Expected 2 warnings (silence, 0% volume), got {report.WarningCount}");
+                Assert(page.Blocks[0].LoudnessLufs is < -10 and > -20, "Valid block should receive cached LUFS");
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        });
+
+        Test("UpdateChecker: semantic version comparison", () =>
+        {
+            Assert(UpdateChecker.IsNewerVersion("1.2.0", "1.3.0"), "1.3.0 > 1.2.0");
+            Assert(UpdateChecker.IsNewerVersion("1.2.0", "v1.2.1"), "v1.2.1 > 1.2.0");
+            Assert(UpdateChecker.IsNewerVersion("1.2.9", "2.0.0"), "2.0.0 > 1.2.9");
+            Assert(!UpdateChecker.IsNewerVersion("1.2.0", "v1.2.0"), "same version should not be newer");
+            Assert(!UpdateChecker.IsNewerVersion("1.3.0", "1.2.9"), "older version should not be newer");
+            Assert(!UpdateChecker.IsNewerVersion("1.2.0", "not-a-version"), "invalid version should return false");
+        });
+
         Console.WriteLine();
         Console.WriteLine($"Итого: прошло {_passed}, упало {_failed}.");
         return _failed == 0 ? 0 : 1;

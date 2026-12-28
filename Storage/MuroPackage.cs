@@ -93,6 +93,19 @@ public static class MuroPackage
                         ViewY = srcPage.ViewY,
                         Zoom = srcPage.Zoom,
                     };
+                    foreach (var srcZone in srcPage.Zones)
+                    {
+                        dstPage.Zones.Add(new MapZone
+                        {
+                            Id = srcZone.Id,
+                            Title = srcZone.Title,
+                            X = srcZone.X,
+                            Y = srcZone.Y,
+                            Width = srcZone.Width,
+                            Height = srcZone.Height,
+                            Color = srcZone.Color,
+                        });
+                    }
 
                     foreach (var srcBlock in srcPage.Blocks)
                     {

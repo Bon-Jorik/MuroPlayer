@@ -115,7 +115,7 @@
                         </WrapPanel>
                         <WrapPanel Margin="0,4,0,0">
                             <Button x:Name="AuditProjectButton" Content="Проверить звуки"
-                                    ToolTip="Проверить наличие всех звуковых файлов на всех страницах проекта"
+                                    ToolTip="Предконцертная проверка: аудиоустройства, плагины BASS, целостность файлов, обрезка и тишина"
                                     Click="AuditProjectButton_Click"/>
                             <Button x:Name="RelinkProjectButton" Content="Найти звуки…"
                                     ToolTip="Перепривязать отсутствующие аудиофайлы проекта из выбранной папки"

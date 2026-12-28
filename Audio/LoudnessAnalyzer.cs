@@ -8,6 +8,9 @@ namespace MuroPlayer.Audio;
 /// <summary>Результат измерения воспринимаемой громкости аудиофайла (ITU-R BS.1770 / LUFS + пик).</summary>
 public readonly record struct LoudnessInfo(double Lufs, double Peak);
 
+/// <summary>Результат глубокой проверки одного аудиофайла/отрезка через decode-поток BASS.</summary>
+public readonly record struct AudioInspectResult(bool Opened, int BassErrorCode, double LengthSeconds, LoudnessInfo? Loudness);
+
 /// <summary>
 /// Оффлайн-анализатор громкости (K-взвешенный LUFS по ITU-R BS.1770-4 + пик с защитой от клиппинга).
 /// Работает на виртуальном decode-устройстве BASS (device 0), не мешая воспроизведению.
@@ -52,25 +55,43 @@ public static class LoudnessAnalyzer
     }
 
     /// <summary>Декодирует аудиофайл (с учётом обрезки StartMs..EndMs) через BASS device 0 и считает LUFS + пик.</summary>
-    public static LoudnessInfo? AnalyzeFile(string path, int startMs, int endMs, CancellationToken token)
+    public static LoudnessInfo? AnalyzeFile(string path, int startMs, int endMs, CancellationToken token) =>
+        InspectFile(path, startMs, endMs, token).Loudness;
+
+    /// <summary>
+    /// Открывает аудиофайл в decode-потоке BASS, проверяет длительность, валидность обрезки и считает LUFS + пик.
+    /// Используется и фоновой очередью, и предконцертной проверкой.
+    /// </summary>
+    public static AudioInspectResult InspectFile(string path, int startMs, int endMs, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
-        if (!AudioEngine.EnsureDecodeDevice()) return null;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new AudioInspectResult(false, 2, 0, null);
+        if (!AudioEngine.EnsureDecodeDevice())
+            return new AudioInspectResult(false, 8, 0, null);
 
         bool trimmed = startMs > 0 || endMs > 0;
         uint flags = Bass.UNICODE | Bass.SAMPLE_FLOAT | Bass.STREAM_DECODE | (trimmed ? Bass.STREAM_PRESCAN : 0);
         uint stream = Bass.BASS_StreamCreateFile(false, path, 0, 0, flags);
-        if (stream == 0) return null;
+        if (stream == 0)
+            return new AudioInspectResult(false, Bass.BASS_ErrorGetCode(), 0, null);
 
         try
         {
+            ulong totalBytes = Bass.BASS_ChannelGetLength(stream, 0);
+            double lengthSec = totalBytes == ulong.MaxValue ? 0 : Bass.BASS_ChannelBytes2Seconds(stream, totalBytes);
             if (!Bass.BASS_ChannelGetInfo(stream, out var info) || info.freq < 8000 || info.chans < 1)
-                return null;
+                return new AudioInspectResult(true, 0, lengthSec, null);
+
+            if (lengthSec <= 0.01)
+                return new AudioInspectResult(true, 0, lengthSec, null);
+
+            if ((startMs > 0 && startMs / 1000.0 >= lengthSec - 0.01) || (endMs > 0 && endMs <= startMs))
+                return new AudioInspectResult(true, 0, lengthSec, null);
 
             int channels = (int)Math.Min(info.chans, 8);
             int sampleRate = (int)info.freq;
             ulong startByte = startMs > 0 ? Bass.BASS_ChannelSeconds2Bytes(stream, startMs / 1000.0) : 0;
-            ulong endByte = endMs > startMs ? Bass.BASS_ChannelSeconds2Bytes(stream, endMs / 1000.0) : 0;
+            ulong endByte = endMs > startMs ? Bass.BASS_ChannelSeconds2Bytes(stream, Math.Min(endMs / 1000.0, lengthSec)) : 0;
 
             if (startByte > 0)
                 Bass.BASS_ChannelSetPosition(stream, startByte, 0);
@@ -101,7 +122,7 @@ public static class LoudnessAnalyzer
                     meter.Process(buffer.AsSpan(0, frames * channels));
             }
 
-            return token.IsCancellationRequested ? null : meter.Finish();
+            return new AudioInspectResult(true, 0, lengthSec, token.IsCancellationRequested ? null : meter.Finish());
         }
         finally
         {

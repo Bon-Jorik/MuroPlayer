@@ -109,6 +109,7 @@ public partial class MainWindow : Window
     private HelpWindow? _help;
     private AboutWindow? _about;
     private MixerWindow? _mixer;
+    private PreConcertCheckWindow? _checkWin;
 
     public MainWindow()
     {
@@ -149,6 +150,8 @@ public partial class MainWindow : Window
         Map.EmptyClicked += OnMapEmptyClicked;
         Map.RightPressed += OnMapRightPressed;
         Map.GeometryChanged += OnMapGeometryChanged;
+        Map.ZoneGeometryChanged += OnMapZoneGeometryChanged;
+        Map.ZoneDoubleClicked += zone => { if (CurrentPage is { } page) RenameZone(page, zone); };
         Map.MenuRequested += ShowMapMenu;
         SetupTools();
         SetupHeader();
@@ -416,29 +419,33 @@ public partial class MainWindow : Window
     private void AuditProjectButton_Click(object sender, RoutedEventArgs e)
     {
         if (_project == null) return;
-        var (total, missing) = ProjectStore.AuditFiles(_project);
-        if (missing.Count == 0)
+        if (_checkWin != null)
         {
-            AppDialog.Show(this, $"Проверено звуков на всех страницах: {total}.\nВсе файлы найдены.",
-                "Проверка звуков", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
+            _checkWin.Close();
         }
-
-        var sb = new StringBuilder();
-        sb.AppendLine($"Проверено звуков: {total}. Не найдено: {missing.Count}.");
-        sb.AppendLine();
-        int shown = Math.Min(missing.Count, 20);
-        for (int i = 0; i < shown; i++)
-        {
-            var m = missing[i];
-            sb.AppendLine($"• [{m.PageName}] {m.BlockName}: {(string.IsNullOrEmpty(m.FilePath) ? "(путь пуст)" : m.FilePath)}");
-        }
-        if (missing.Count > shown)
-            sb.AppendLine($"… и ещё {missing.Count - shown}.");
-        sb.AppendLine();
-        sb.Append("В режиме редактирования используйте «Найти звуки…», чтобы перепривязать файлы из новой папки.");
-
-        AppDialog.Show(this, sb.ToString(), "Проверка звуков", MessageBoxButton.OK, MessageBoxImage.Warning);
+        _checkWin = new PreConcertCheckWindow(
+            _project,
+            _cache.Device,
+            canRelink: _editMode,
+            jumpToBlock: (page, block) =>
+            {
+                if (_project == null) return;
+                int idx = _project.Pages.IndexOf(page);
+                if (idx >= 0) SelectPage(idx);
+                Map.CenterOn(block);
+                if (_editMode) Map.Select(new[] { block });
+                Activate();
+            },
+            relinkRequested: () => RelinkProjectButton_Click(this, new RoutedEventArgs()),
+            loudnessUpdated: () =>
+            {
+                _main.RefreshGains();
+                _extra.RefreshGains();
+                _loop.RefreshGains();
+            })
+        { Owner = this };
+        _checkWin.Closed += (_, _) => _checkWin = null;
+        _checkWin.Show();
     }
 
     private void RelinkProjectButton_Click(object sender, RoutedEventArgs e)
@@ -882,7 +889,7 @@ public partial class MainWindow : Window
     {
         var page = CurrentPage;
         PageHeader.Text = page == null ? "" : $"{page.Name}: звуков {page.Blocks.Count}";
-        Map.SetBlocks(page?.Blocks, page?.ViewX ?? 0, page?.ViewY ?? 0, page?.Zoom ?? 1.0);
+        Map.SetBlocks(page?.Blocks, page?.ViewX ?? 0, page?.ViewY ?? 0, page?.Zoom ?? 1.0, page?.Zones);
         UpdateMapFrame();
         PrepareCurrentPage();
     }
@@ -1034,6 +1041,14 @@ public partial class MainWindow : Window
     {
         if (CurrentPage is not { } page) return;
         _history.Geometry(page, changed);
+        MarkDirty();
+        RefreshMapOnly();
+    }
+
+    private void OnMapZoneGeometryChanged(MapZone zone, BlockRect oldZone, IReadOnlyList<(SoundBlock Block, BlockRect Old)> movedBlocks)
+    {
+        if (CurrentPage is not { } page) return;
+        _history.ZoneGeometry(page, zone, oldZone, movedBlocks);
         MarkDirty();
         RefreshMapOnly();
     }

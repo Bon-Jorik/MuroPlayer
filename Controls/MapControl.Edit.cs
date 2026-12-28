@@ -9,14 +9,20 @@ namespace MuroPlayer.Controls;
 /// <summary>Редактирование мышью: выделение, рамка, перемещение, изменение размера.</summary>
 public sealed partial class MapControl
 {
-    private enum Drag { None, Press, Move, Resize, Frame, Paint }
+    private enum Drag { None, Press, Move, Resize, Frame, Paint, ZonePress, MoveZone, ResizeZone }
 
     private static readonly Pen SelectPen = MakePen(Colors.White, 2);
+    private static readonly SolidColorBrush ResizeHandleBrush = MakeBrush(Color.FromRgb(0xF0, 0x8A, 0x3A));
     private static readonly Pen OverlapPen = MakePen(Color.FromRgb(0xE0, 0x40, 0x40), 2);
     private static readonly SolidColorBrush FrameBrush = MakeBrush(Color.FromArgb(0x30, 0x80, 0xB0, 0xFF));
 
     private readonly HashSet<SoundBlock> _selected = new();
     private readonly List<(SoundBlock Block, BlockRect Old)> _origin = new();
+    private MapZone? _selectedZone;
+    private MapZone? _pressedZone;
+    private bool _pressedZoneCorner;
+    private BlockRect _zoneOrigin;
+    private readonly List<(SoundBlock Block, BlockRect Old)> _zoneMovedBlocks = new();
     private Drag _drag;
     private SoundBlock? _pressed;
     private bool _pressedCorner;
@@ -37,28 +43,58 @@ public sealed partial class MapControl
     /// <summary>Конец мазка: прежние цвета покрашенных блоков.</summary>
     public event Action<IReadOnlyList<(SoundBlock Block, string Color)>>? Painted;
 
-    private void Paint(Point p)
+    /// <summary>Кистью покрашена рамка-зона (передаёт рамку и её прежний цвет).</summary>
+    public event Action<MapZone, string>? ZonePainted;
+
+    private void Paint(Point p, bool allowZone)
     {
-        if (BlockAt(p) is not { } block || block.Color == _brush) return;
-        _painted.Add((block, block.Color));
-        block.Color = _brush!;
-        _world = null;
-        InvalidateVisual();
+        if (BlockAt(p) is { } block)
+        {
+            if (block.Color == _brush) return;
+            _painted.Add((block, block.Color));
+            block.Color = _brush!;
+            _world = null;
+            InvalidateVisual();
+            return;
+        }
+        if (allowZone && ZoneHandleAt(p) is { } zone && zone.Color != _brush)
+        {
+            string old = zone.Color;
+            zone.Color = _brush!;
+            _world = null;
+            InvalidateVisual();
+            ZonePainted?.Invoke(zone, old);
+        }
     }
 
     public IReadOnlyCollection<SoundBlock> Selected => _selected;
+    public MapZone? SelectedZone => _selectedZone;
     public bool IsDragging => _drag != Drag.None;
 
     /// <summary>Блоки передвинули или изменили размер (старые значения для отмены).</summary>
     public event Action<IReadOnlyList<(SoundBlock Block, BlockRect Old)>>? GeometryChanged;
 
-    /// <summary>Правый клик в редакторе: блок под курсором (или null) и клетка.</summary>
-    public event Action<SoundBlock?, (int X, int Y)>? MenuRequested;
+    /// <summary>Рамку-зону передвинули или изменили размер (включая блоки, сдвинутые с Shift).</summary>
+    public event Action<MapZone, BlockRect, IReadOnlyList<(SoundBlock Block, BlockRect Old)>>? ZoneGeometryChanged;
+
+    /// <summary>Двойной клик по заголовку рамки-зоны в режиме редактирования.</summary>
+    public event Action<MapZone>? ZoneDoubleClicked;
+
+    /// <summary>Правый клик в редакторе: блок под курсором (или null), рамка-зона (или null) и клетка.</summary>
+    public event Action<SoundBlock?, MapZone?, (int X, int Y)>? MenuRequested;
 
     public void Select(IEnumerable<SoundBlock> blocks)
     {
         _selected.Clear();
         _selected.UnionWith(blocks);
+        _selectedZone = null;
+        InvalidateVisual();
+    }
+
+    public void SelectZone(MapZone? zone)
+    {
+        _selected.Clear();
+        _selectedZone = zone;
         InvalidateVisual();
     }
 
@@ -75,7 +111,9 @@ public sealed partial class MapControl
         base.OnMouseRightButtonUp(e);
         if (!_showOrigin || _drag != Drag.None) return;
         Point p = e.GetPosition(this);
-        MenuRequested?.Invoke(BlockAt(p), CellAt(p));
+        var block = BlockAt(p);
+        var zone = block == null ? ZoneHandleAt(p) : null;
+        MenuRequested?.Invoke(block, zone, CellAt(p));
         e.Handled = true;
     }
 
@@ -95,6 +133,7 @@ public sealed partial class MapControl
     public void ClearSelection()
     {
         _selected.Clear();
+        _selectedZone = null;
         InvalidateVisual();
     }
 
@@ -107,22 +146,76 @@ public sealed partial class MapControl
         return dx >= 0 && dx <= zone && dy >= 0 && dy <= zone;
     }
 
-    private void EditDown(Point p)
+    private bool OnZoneCorner(MapZone z, Point world)
+    {
+        double dx = (z.X + z.Width) * Cell - world.X, dy = (z.Y + z.Height) * Cell - world.Y;
+        double grip = 12 / _zoom;
+        return dx >= -2 && dx <= grip && dy >= -2 && dy <= grip;
+    }
+
+    private MapZone? ZoneHandleAt(Point p)
+    {
+        Point w = ToWorld(p);
+        double edge = Math.Max(6, 7 / _zoom);
+        for (int i = _zones.Count - 1; i >= 0; i--)
+        {
+            var z = _zones[i];
+            double x1 = z.X * Cell, y1 = z.Y * Cell;
+            double x2 = (z.X + z.Width) * Cell, y2 = (z.Y + z.Height) * Cell;
+            if (w.X < x1 - 2 || w.X > x2 + 2 || w.Y < y1 - 2 || w.Y > y2 + 2) continue;
+
+            if (OnZoneCorner(z, w)) return z;
+            if (w.Y <= y1 + ZoneHeaderHeight + 2) return z; // заголовок рамки
+            if (w.X <= x1 + edge || w.X >= x2 - edge || w.Y >= y2 - edge) return z; // границы рамки
+        }
+        return null;
+    }
+
+    private Rect ZoneScreenRect(MapZone z, double ox, double oy) =>
+        new(z.X * Cell * _zoom + ox + 1, z.Y * Cell * _zoom + oy + 1,
+            Math.Max(4 * Cell * _zoom - 2, z.Width * Cell * _zoom - 2),
+            Math.Max(3 * Cell * _zoom - 2, z.Height * Cell * _zoom - 2));
+
+    private void EditDown(Point p, int clickCount)
     {
         if (_brush != null)
         {
             _drag = Drag.Paint;
             _painted.Clear();
             CaptureIfNeeded();
-            Paint(p);
+            Paint(p, allowZone: true);
             return;
         }
-        _drag = Drag.Press;
         _pressMods = Keyboard.Modifiers;
         _worldStart = _worldNow = ToWorld(p);
         _pressed = BlockAt(p);
-        _pressedCorner = _pressed != null && OnCorner(_pressed, _worldStart);
         _delta = (0, 0);
+
+        if (_pressed == null && ZoneHandleAt(p) is { } zone)
+        {
+            _selected.Clear();
+            _selectedZone = zone;
+            _pressedZone = zone;
+            _pressedZoneCorner = OnZoneCorner(zone, _worldStart);
+            _zoneOrigin = BlockRect.Of(zone);
+            _zoneMovedBlocks.Clear();
+            if (clickCount == 2 && !_pressedZoneCorner)
+            {
+                _drag = Drag.None;
+                InvalidateVisual();
+                ZoneDoubleClicked?.Invoke(zone);
+                return;
+            }
+            _drag = Drag.ZonePress;
+            CaptureIfNeeded();
+            InvalidateVisual();
+            return;
+        }
+
+        _selectedZone = null;
+        _pressedZone = null;
+        _drag = Drag.Press;
+        _pressedCorner = _pressed != null && OnCorner(_pressed, _worldStart);
         CaptureIfNeeded();
     }
 
@@ -131,13 +224,80 @@ public sealed partial class MapControl
         _worldNow = ToWorld(p);
         if (_brush != null)
         {
-            if (_drag == Drag.Paint) Paint(p);
+            if (_drag == Drag.Paint) Paint(p, allowZone: false);
             return;
         }
         if (_drag == Drag.None)
         {
             var under = BlockAt(p);
-            Cursor = under != null && OnCorner(under, _worldNow) ? AppCursors.ResizeNWSE : null;
+            if (under != null && OnCorner(under, _worldNow))
+                Cursor = AppCursors.ResizeNWSE;
+            else if (under == null && ZoneHandleAt(p) is { } z && OnZoneCorner(z, _worldNow))
+                Cursor = AppCursors.ResizeNWSE;
+            else
+                Cursor = null;
+            return;
+        }
+
+        if (_drag == Drag.ZonePress && _pressedZone != null)
+        {
+            if ((p - _leftDown).Length <= 4) return;
+            if (_pressedZoneCorner)
+            {
+                _drag = Drag.ResizeZone;
+            }
+            else
+            {
+                _zoneMovedBlocks.Clear();
+                if ((_pressMods & ModifierKeys.Shift) != 0)
+                {
+                    foreach (var b in _blocks)
+                    {
+                        double cx = b.X + b.Width * 0.5, cy = b.Y + b.Height * 0.5;
+                        if (cx >= _zoneOrigin.X && cx <= _zoneOrigin.X + _zoneOrigin.Width &&
+                            cy >= _zoneOrigin.Y && cy <= _zoneOrigin.Y + _zoneOrigin.Height)
+                            _zoneMovedBlocks.Add((b, BlockRect.Of(b)));
+                    }
+                }
+                _drag = Drag.MoveZone;
+            }
+        }
+
+        if (_drag is Drag.MoveZone or Drag.ResizeZone && _pressedZone != null)
+        {
+            int dx = (int)Math.Round((_worldNow.X - _worldStart.X) / Cell);
+            int dy = (int)Math.Round((_worldNow.Y - _worldStart.Y) / Cell);
+            if (_drag == Drag.MoveZone)
+            {
+                int minX = _zoneOrigin.X;
+                int minY = _zoneOrigin.Y;
+                foreach (var (_, oldB) in _zoneMovedBlocks)
+                {
+                    if (oldB.X < minX) minX = oldB.X;
+                    if (oldB.Y < minY) minY = oldB.Y;
+                }
+                dx = Math.Max(dx, -minX);
+                dy = Math.Max(dy, -minY);
+            }
+            if ((dx, dy) == _delta) return;
+            _delta = (dx, dy);
+
+            if (_drag == Drag.MoveZone)
+            {
+                (_zoneOrigin with { X = _zoneOrigin.X + dx, Y = _zoneOrigin.Y + dy }).ApplyTo(_pressedZone);
+                foreach (var (b, oldB) in _zoneMovedBlocks)
+                    (oldB with { X = oldB.X + dx, Y = oldB.Y + dy }).ApplyTo(b);
+            }
+            else
+            {
+                (_zoneOrigin with
+                {
+                    Width = Math.Max(4, _zoneOrigin.Width + dx),
+                    Height = Math.Max(3, _zoneOrigin.Height + dy),
+                }).ApplyTo(_pressedZone);
+            }
+            _world = null;
+            InvalidateVisual();
             return;
         }
 
@@ -203,6 +363,14 @@ public sealed partial class MapControl
             _origin.Clear();
             _world = null;
         }
+        else if (drag is Drag.MoveZone or Drag.ResizeZone && _pressedZone != null)
+        {
+            _zoneOrigin.ApplyTo(_pressedZone);
+            foreach (var (b, old) in _zoneMovedBlocks) old.ApplyTo(b);
+            _zoneMovedBlocks.Clear();
+            _pressedZone = null;
+            _world = null;
+        }
         else if (drag == Drag.Paint && _painted.Count > 0)
         {
             // Завершённый мазок кисти фиксируем в истории, чтобы не потерять уже перекрашенные блоки.
@@ -250,6 +418,20 @@ public sealed partial class MapControl
                 else _selected.Add(b);
             }
         }
+        else if (drag == Drag.ZonePress)
+        {
+            _pressedZone = null;
+            _zoneMovedBlocks.Clear();
+        }
+        else if (drag is Drag.MoveZone or Drag.ResizeZone && _pressedZone != null)
+        {
+            var z = _pressedZone;
+            var moved = _zoneMovedBlocks.ToList();
+            _pressedZone = null;
+            _zoneMovedBlocks.Clear();
+            if (BlockRect.Of(z) != _zoneOrigin)
+                ZoneGeometryChanged?.Invoke(z, _zoneOrigin, moved);
+        }
         else if (_origin.Any(o => BlockRect.Of(o.Block) != o.Old))
         {
             GeometryChanged?.Invoke(_origin.ToList());
@@ -260,6 +442,13 @@ public sealed partial class MapControl
 
     private void DrawEditing(DrawingContext dc, double ox, double oy)
     {
+        if (_selectedZone != null)
+        {
+            var zr = ZoneScreenRect(_selectedZone, ox, oy);
+            dc.DrawRectangle(null, SelectPen, zr);
+            dc.DrawRectangle(ResizeHandleBrush, null, new Rect(zr.Right - 7, zr.Bottom - 7, 7, 7));
+        }
+
         foreach (var b in _selected)
             dc.DrawRectangle(null, SelectPen, ScreenRect(b, ox, oy));
 

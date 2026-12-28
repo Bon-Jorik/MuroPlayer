@@ -3,7 +3,9 @@ namespace MuroPlayer.Model;
 public readonly record struct BlockRect(int X, int Y, int Width, int Height)
 {
     public static BlockRect Of(SoundBlock b) => new(b.X, b.Y, b.Width, b.Height);
+    public static BlockRect Of(MapZone z) => new(z.X, z.Y, z.Width, z.Height);
     public void ApplyTo(SoundBlock b) => (b.X, b.Y, b.Width, b.Height) = (X, Y, Width, Height);
+    public void ApplyTo(MapZone z) => (z.X, z.Y, z.Width, z.Height) = (X, Y, Width, Height);
 }
 
 /// <summary>Отмена и повтор (Undo/Redo) правок блоков, отдельно по страницам, с ограничением глубины.</summary>
@@ -160,6 +162,53 @@ public sealed class EditHistory
         Push(page,
             undo: () => (b.Name, b.FilePath, b.Volume, b.StartMs, b.EndMs, b.FadeInMs, b.FadeOutMs) = old,
             redo: () => (b.Name, b.FilePath, b.Volume, b.StartMs, b.EndMs, b.FadeInMs, b.FadeOutMs) = next);
+    }
+
+    // ---------- рамки-зоны (MapZone) ----------
+
+    public void AddZone(SoundPage page, MapZone zone)
+    {
+        if (!page.Zones.Contains(zone)) page.Zones.Add(zone);
+        Push(page,
+            undo: () => page.Zones.Remove(zone),
+            redo: () => { if (!page.Zones.Contains(zone)) page.Zones.Add(zone); });
+    }
+
+    public void DeleteZone(SoundPage page, MapZone zone)
+    {
+        int index = page.Zones.IndexOf(zone);
+        if (index < 0) return;
+        page.Zones.RemoveAt(index);
+        Push(page,
+            undo: () => page.Zones.Insert(Math.Min(index, page.Zones.Count), zone),
+            redo: () => page.Zones.Remove(zone));
+    }
+
+    public void ChangeZone(SoundPage page, MapZone zone, Action apply)
+    {
+        var old = (zone.Title, zone.Color, Rect: BlockRect.Of(zone));
+        apply();
+        var next = (zone.Title, zone.Color, Rect: BlockRect.Of(zone));
+        Push(page,
+            undo: () => { zone.Title = old.Title; zone.Color = old.Color; old.Rect.ApplyTo(zone); },
+            redo: () => { zone.Title = next.Title; zone.Color = next.Color; next.Rect.ApplyTo(zone); });
+    }
+
+    public void ZoneGeometry(SoundPage page, MapZone zone, BlockRect oldZone, IReadOnlyList<(SoundBlock Block, BlockRect Old)> movedBlocks)
+    {
+        var nextZone = BlockRect.Of(zone);
+        var items = movedBlocks.Select(m => (m.Block, m.Old, Next: BlockRect.Of(m.Block))).ToList();
+        Push(page,
+            undo: () =>
+            {
+                oldZone.ApplyTo(zone);
+                foreach (var (block, old, _) in items) old.ApplyTo(block);
+            },
+            redo: () =>
+            {
+                nextZone.ApplyTo(zone);
+                foreach (var (block, _, next) in items) next.ApplyTo(block);
+            });
     }
 
     public bool Undo(SoundPage page)

@@ -46,12 +46,35 @@ public sealed class SoundBlock
     }
 }
 
+/// <summary>Визуальная рамка-зона с подписью для группировки блоков на карте (не кликается в режиме плеера).</summary>
+public sealed class MapZone
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Title { get; set; } = "Секция";
+
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; } = 20;
+    public int Height { get; set; } = 12;
+
+    /// <summary>Цвет рамки и заголовка "#RRGGBB". Пусто = цвет по умолчанию.</summary>
+    public string Color { get; set; } = "";
+
+    public MapZone Clone()
+    {
+        var copy = (MapZone)MemberwiseClone();
+        copy.Id = Guid.NewGuid();
+        return copy;
+    }
+}
+
 /// <summary>Страница проекта (вкладка) со своей картой звуков.</summary>
 public sealed class SoundPage
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Страница";
     public List<SoundBlock> Blocks { get; set; } = new();
+    public List<MapZone> Zones { get; set; } = new();
 
     /// <summary>Положение и масштаб карты на этой странице.</summary>
     public double ViewX { get; set; }
@@ -69,6 +92,8 @@ public sealed class SoundPage
         };
         foreach (var block in Blocks)
             copy.Blocks.Add(block.Clone());
+        foreach (var zone in Zones)
+            copy.Zones.Add(zone.Clone());
         return copy;
     }
 }
