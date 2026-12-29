@@ -694,6 +694,18 @@ internal static class Program
             Assert(page.Zones.Count == 0, "Zone should be deleted");
             Assert(hist.Undo(page) && page.Zones.Count == 1 && page.Zones[0].Title == "Фанфары", "Undo DeleteZone failed");
 
+            // Проверка атомарного Undo/Redo при создании рамки со сдвигом выделенных блоков вниз
+            var wrapPage = new SoundPage { Name = "Wrap" };
+            var wb = new SoundBlock { Name = "Верхний", X = 2, Y = 4, Width = 8, Height = 3 };
+            wrapPage.Blocks.Add(wb);
+            var oldWb = BlockRect.Of(wb);
+            wb.Y += 1;
+            var wrapZone = new MapZone { Title = "Группа", X = 1, Y = 2, Width = 10, Height = 7 };
+            hist.AddZone(wrapPage, wrapZone, new[] { (wb, oldWb) });
+            Assert(wrapPage.Zones.Count == 1 && wb.Y == 5, "AddZone with shift should apply both");
+            Assert(hist.Undo(wrapPage) && wrapPage.Zones.Count == 0 && wb.Y == 4, "Undo AddZone with shift should restore block Y");
+            Assert(hist.Redo(wrapPage) && wrapPage.Zones.Count == 1 && wb.Y == 5, "Redo AddZone with shift should re-shift block Y");
+
             // Проверка переноса рамок в .muro
             string tempDir = Path.Combine(Path.GetTempPath(), "MuroPlayer_ZoneMuro_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);

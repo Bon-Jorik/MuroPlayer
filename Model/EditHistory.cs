@@ -166,12 +166,25 @@ public sealed class EditHistory
 
     // ---------- рамки-зоны (MapZone) ----------
 
-    public void AddZone(SoundPage page, MapZone zone)
+    public void AddZone(SoundPage page, MapZone zone, IReadOnlyList<(SoundBlock Block, BlockRect Old)>? movedBlocks = null)
     {
         if (!page.Zones.Contains(zone)) page.Zones.Add(zone);
+        var items = movedBlocks is { Count: > 0 }
+            ? movedBlocks.Select(m => (m.Block, m.Old, Next: BlockRect.Of(m.Block))).ToList()
+            : null;
         Push(page,
-            undo: () => page.Zones.Remove(zone),
-            redo: () => { if (!page.Zones.Contains(zone)) page.Zones.Add(zone); });
+            undo: () =>
+            {
+                page.Zones.Remove(zone);
+                if (items != null)
+                    foreach (var (block, old, _) in items) old.ApplyTo(block);
+            },
+            redo: () =>
+            {
+                if (!page.Zones.Contains(zone)) page.Zones.Add(zone);
+                if (items != null)
+                    foreach (var (block, _, next) in items) next.ApplyTo(block);
+            });
     }
 
     public void DeleteZone(SoundPage page, MapZone zone)

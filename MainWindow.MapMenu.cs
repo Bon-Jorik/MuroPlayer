@@ -156,15 +156,26 @@ public partial class MainWindow
         string? title = InputDialog.Ask(this, "Новая рамка-зона", "Подпись рамки:", "Секция");
         if (title == null) return;
 
-        int minX = Map.Selected.Min(b => b.X);
-        int minY = Map.Selected.Min(b => b.Y);
-        int maxX = Map.Selected.Max(b => b.X + b.Width);
-        int maxY = Map.Selected.Max(b => b.Y + b.Height);
+        var selected = Map.Selected.ToList();
+        int minX = selected.Min(b => b.X);
+        int minY = selected.Min(b => b.Y);
+        int maxX = selected.Max(b => b.X + b.Width);
+        int maxY = selected.Max(b => b.Y + b.Height);
+
+        // Сдвигаем выделенные блоки на 1 клетку вниз, чтобы верхний блок не был впритык к заголовку группы
+        // (если блоки у самого верхнего края карты Y=0, сдвигаем на 2 клетки, чтобы заголовок не перекрыл блок).
+        int shiftY = Math.Max(1, 2 - minY);
+        var moved = new List<(SoundBlock Block, BlockRect Old)>(selected.Count);
+        foreach (var b in selected)
+        {
+            moved.Add((b, BlockRect.Of(b)));
+            b.Y += shiftY;
+        }
 
         int zx = Math.Max(0, minX - 1);
         int zy = Math.Max(0, minY - 2);
         int zw = Math.Max(4, (maxX + 1) - zx);
-        int zh = Math.Max(3, (maxY + 1) - zy);
+        int zh = Math.Max(3, (maxY + shiftY + 1) - zy);
 
         var zone = new MapZone
         {
@@ -174,7 +185,7 @@ public partial class MainWindow
             Width = zw,
             Height = zh,
         };
-        _history.AddZone(page, zone);
+        _history.AddZone(page, zone, moved);
         MarkDirty();
         RefreshMapOnly();
         Map.SelectZone(zone);
