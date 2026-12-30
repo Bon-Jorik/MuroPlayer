@@ -143,9 +143,12 @@ public sealed partial class FilePlayer : IPlayable, IDisposable
     /// <summary>Задаёт начало и конец воспроизведения. Если звук сейчас не играет, встаёт на начало.</summary>
     public void ConfigureRange(double startSeconds, double endSeconds)
     {
-        StartPosition = Math.Max(0, startSeconds);
-        EndPosition = endSeconds > StartPosition ? endSeconds : 0;
-        SyncLoopMode();
+        double nextStart = Math.Max(0, startSeconds);
+        double nextEnd = endSeconds > nextStart ? endSeconds : 0;
+        bool changed = Math.Abs(nextStart - StartPosition) > 1e-6 || Math.Abs(nextEnd - EndPosition) > 1e-6;
+        StartPosition = nextStart;
+        EndPosition = nextEnd;
+        if (changed) SyncLoopMode();
         if (_stream != 0 && !IsPlaying && !IsPaused && !_fadingOut)
             Position = StartPosition;
     }
@@ -172,7 +175,9 @@ public sealed partial class FilePlayer : IPlayable, IDisposable
         get => _volume;
         set
         {
-            _volume = Math.Clamp(value, 0f, 1f);
+            float next = Math.Clamp(value, 0f, 1f);
+            if (MathF.Abs(next - _volume) < 1e-6f) return;
+            _volume = next;
             if (_stream != 0 && !_fadingOut && !_pausing)
                 RestoreVolume();
         }
@@ -183,7 +188,9 @@ public sealed partial class FilePlayer : IPlayable, IDisposable
         get => _gain;
         set
         {
-            _gain = Math.Clamp(value, 0f, 4f);
+            float next = Math.Clamp(value, 0f, 4f);
+            if (MathF.Abs(next - _gain) < 1e-6f) return;
+            _gain = next;
             if (_stream != 0 && !_fadingOut && !_pausing)
                 RestoreVolume();
         }

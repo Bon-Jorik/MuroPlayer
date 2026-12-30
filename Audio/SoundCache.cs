@@ -143,8 +143,9 @@ public sealed class SoundCache : IDisposable
 
     private static void Configure(FilePlayer player, SoundBlock block)
     {
+        // Gain (громкость блока × нормализация LUFS) управляется исключительно потоками MainStream/MultiStream,
+        // поэтому кэш не трогает player.Gain и не сбрасывает нормализацию у уже играющего звука.
         player.ConfigureRange(block.StartMs / 1000.0, block.EndMs / 1000.0);
-        player.Gain = (float)Math.Clamp(block.Volume, 0.0, 2.0);
     }
 
     private static bool NeedsPrescan(SoundBlock block) => block.StartMs > 0 || block.EndMs > 0;
@@ -203,7 +204,6 @@ public sealed class SoundCache : IDisposable
                         already.FilePath == block.FilePath &&
                         already.PreservePitch == preservePitch)
                     {
-                        Configure(already, block);
                         Interlocked.Increment(ref _loaded);
                         continue;
                     }
@@ -235,7 +235,6 @@ public sealed class SoundCache : IDisposable
                             if (old.FilePath == block.FilePath && old.PreservePitch == preservePitch)
                             {
                                 player.Dispose();
-                                Configure(old, block);
                                 Interlocked.Increment(ref _loaded);
                                 continue;
                             }

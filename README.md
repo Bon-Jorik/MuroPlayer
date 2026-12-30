@@ -55,10 +55,10 @@
 - `1–7`, `Q–U`, `A–J`, `Z–M` — переключение страниц проекта
 
 ### Режим плеера
-- `Пробел` (+ `Shift` / `Ctrl`) — пауза / продолжение с фейдом (основной / доп. / цикличный поток)
-- `ПКМ по играющему блоку` — мгновенная пауза / продолжение основного потока
+- `Пробел` (+ `Shift` / `Ctrl`) — пауза / продолжение всего потока с фейдом (основной / доп. / цикличный)
+- `ПКМ по играющему блоку` — пауза / продолжение основного потока с фейдом
 - `ПКМ по пустому месту` — остановить основной поток с фейдом (ЛКМ по пустоте не останавливает звук)
-- `Shift+ПКМ` / `Ctrl+ПКМ` — остановить с фейдом блок (или весь поток при клике мимо) в доп. / цикличном потоке
+- `Shift+ПКМ` / `Ctrl+ПКМ` — по блоку: пауза / продолжение этого блока с фейдом; по пустому месту: остановить весь доп. / цикличный поток с фейдом
 - `↑` / `↓` (+ `Shift` / `Ctrl`) — громкость ±5%
 - `←` / `→` (+ `Shift` / `Ctrl`) — скорость ±1%
 - `Esc` — мгновенная аварийная остановка всех потоков без фейда
@@ -90,7 +90,7 @@
    dotnet publish MuroPlayer.csproj -c Release -o publish
    ```
 
-4. Запуск автоматических тестов (18 наборов: `MainStream`, `MultiStream`, `EditHistory`, `ProjectStore`, `MuroPackage`, `Pp51Importer`, `LoudnessAnalyzer`, `PreConcertChecker`, `MapZone`, `UpdateChecker`, `UiSounds`, `MapControl.FitBlockText`, `AppCursors` и др.):
+4. Запуск автоматических тестов (19 наборов: `MainStream`, `MultiStream`, `EditHistory`, `ProjectStore`, `MuroPackage`, `Pp51Importer`, `LoudnessAnalyzer`, `PreConcertChecker`, `MapZone`, `UpdateChecker`, `UiSounds`, `MapControl.FitBlockText`, `AppCursors` и др.):
 
    ```powershell
    dotnet run --project MuroPlayer.Tests\MuroPlayer.Tests.csproj

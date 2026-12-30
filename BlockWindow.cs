@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
+using MuroPlayer.Audio;
 using MuroPlayer.Model;
 using MuroPlayer.Settings;
 
@@ -18,6 +19,8 @@ public sealed class BlockWindow : Window
     private readonly Slider _blockVolume = new() { Minimum = 0, Maximum = 200, TickFrequency = 5, IsSnapToTickEnabled = true };
     private readonly TextBlock _blockVolumeText = new() { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _file = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray };
+    private readonly TextBlock _silenceInfo = new() { Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 4, 0, 0) };
+    private CancellationTokenSource? _silenceCts;
     private string _path;
     private (int Start, int End, int? FadeIn, int? FadeOut, double Volume) _parsed;
 
@@ -76,6 +79,7 @@ public sealed class BlockWindow : Window
             if (dialog.ShowDialog(this) == true)
             {
                 _file.Text = _path = dialog.FileName;
+                _silenceInfo.Text = "";
                 AppSettings.Current.LastDirectory = Path.GetDirectoryName(dialog.FileName) ?? "";
             }
         });
@@ -93,6 +97,68 @@ public sealed class BlockWindow : Window
 
         Label("Начало, мс");
         root.Children.Add(_start);
+        var silenceRow = Row();
+        Button? trimSilenceBtn = null;
+        trimSilenceBtn = Make(silenceRow, "Убрать тишину в начале", async () =>
+        {
+            _silenceCts?.Cancel();
+            _silenceCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _silenceCts = cts;
+
+            string targetPath = _path;
+            trimSilenceBtn!.IsEnabled = false;
+            _silenceInfo.Foreground = Brushes.Gray;
+            _silenceInfo.Text = "Поиск…";
+
+            LeadingSilenceResult result;
+            try
+            {
+                result = await Task.Run(() => LoudnessAnalyzer.DetectLeadingSilence(targetPath, token: cts.Token), cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                if (!cts.IsCancellationRequested) trimSilenceBtn.IsEnabled = true;
+            }
+
+            if (cts.IsCancellationRequested) return;
+
+            if (!result.Opened)
+            {
+                _silenceInfo.Text = "";
+                if (!string.IsNullOrWhiteSpace(result.Error))
+                    AppDialog.Show(this, result.Error, Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (result.IsAllSilent)
+            {
+                _silenceInfo.Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0xF0, 0x9A, 0x3E));
+                _silenceInfo.Text = "Весь файл тише −45 dBFS";
+                return;
+            }
+
+            if (int.TryParse(_end.Text.Trim(), out int endMs) && endMs > 0 && result.SilenceMs >= endMs)
+            {
+                _silenceInfo.Foreground = ColorUtil.FrozenBrush(Color.FromRgb(0xF0, 0x9A, 0x3E));
+                _silenceInfo.Text = $"Найдено {result.SilenceMs} мс ≥ конца ({endMs} мс)";
+                return;
+            }
+
+            _start.Text = result.SilenceMs.ToString();
+            _silenceInfo.Foreground = result.SilenceMs > 0
+                ? ColorUtil.FrozenBrush(Color.FromRgb(0x5F, 0xB3, 0x6A))
+                : Brushes.Gray;
+            _silenceInfo.Text = result.SilenceMs > 0
+                ? $"Найдено: {result.SilenceMs} мс"
+                : "Тишины в начале нет";
+        });
+        trimSilenceBtn.ToolTip = "Найти тишину в начале файла (−45 dBFS, отступ 10 мс до атаки) и подставить в «Начало, мс»";
+        silenceRow.Children.Add(_silenceInfo);
         Label("Конец, мс (0 = до конца файла)");
         root.Children.Add(_end);
         Label("Нарастание, мс (пусто = по умолчанию)");
@@ -127,7 +193,13 @@ public sealed class BlockWindow : Window
         Make(buttons, "Отмена", () => { }).IsCancel = true;
         Content = root;
         WindowChromeHelper.Apply(this, allowMinimize: false);
-        Closed += (_, _) => preview.Stop();
+        Closed += (_, _) =>
+        {
+            _silenceCts?.Cancel();
+            _silenceCts?.Dispose();
+            _silenceCts = null;
+            preview.Stop();
+        };
     }
 
     private bool Read(out (int Start, int End, int? FadeIn, int? FadeOut, double Volume) value)

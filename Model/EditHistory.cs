@@ -164,6 +164,35 @@ public sealed class EditHistory
             redo: () => (b.Name, b.FilePath, b.Volume, b.StartMs, b.EndMs, b.FadeInMs, b.FadeOutMs) = next);
     }
 
+    /// <summary>Атомарно обновляет StartMs у набора блоков (например, при удалении тишины в начале).</summary>
+    public void ChangeStartMs(SoundPage page, IReadOnlyList<(SoundBlock Block, int NewStartMs)> updates)
+    {
+        var items = updates.Select(u => (u.Block, Old: u.Block.StartMs, Next: u.NewStartMs)).ToList();
+        if (items.Count == 0) return;
+        foreach (var (block, _, next) in items)
+        {
+            block.StartMs = next;
+            block.InvalidateLoudness();
+        }
+        Push(page,
+            undo: () =>
+            {
+                foreach (var (block, old, _) in items)
+                {
+                    block.StartMs = old;
+                    block.InvalidateLoudness();
+                }
+            },
+            redo: () =>
+            {
+                foreach (var (block, _, next) in items)
+                {
+                    block.StartMs = next;
+                    block.InvalidateLoudness();
+                }
+            });
+    }
+
     // ---------- рамки-зоны (MapZone) ----------
 
     public void AddZone(SoundPage page, MapZone zone, IReadOnlyList<(SoundBlock Block, BlockRect Old)>? movedBlocks = null)

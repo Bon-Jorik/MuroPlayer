@@ -20,6 +20,7 @@ public partial class MainWindow
     private List<SoundBlock> _clipboard = new(); // только внутри программы
     private string? _takenColor;
     private (int X, int Y)? _addAt;
+    private bool _trimmingSilence;
 
     private void ShowMapMenu(SoundBlock? block, MapZone? zone, (int X, int Y) cell)
     {
@@ -62,6 +63,7 @@ public partial class MainWindow
         if (block != null)
         {
             Item("Редактировать…", () => EditBlock(page, block));
+            Item("Убрать тишину", () => TrimLeadingSilenceSelected(page));
             Item("Открыть в репетиции", () => OpenInRehearsal(block));
             Item("Показать файл", () => ShowFile(block));
             Line();
@@ -306,6 +308,69 @@ public partial class MainWindow
         MarkDirty();
         RefreshBlocks();
         SetStatus($"Удалено звуков: {count} (Ctrl+Z вернёт)");
+    }
+
+    private async void TrimLeadingSilenceSelected(SoundPage page)
+    {
+        if (_trimmingSilence) return;
+        var blocks = Map.Selected.ToList();
+        if (blocks.Count == 0) return;
+
+        _trimmingSilence = true;
+        SetStatus(blocks.Count == 1
+            ? $"Поиск тишины: «{blocks[0].Name}»…"
+            : $"Поиск тишины ({blocks.Count} блоков)…");
+        try
+        {
+            var results = await Task.Run(() =>
+                blocks.Select(b => (Block: b, Result: LoudnessAnalyzer.DetectLeadingSilence(b.FilePath))).ToList());
+
+            var updates = new List<(SoundBlock Block, int NewStartMs)>();
+            int skipped = 0;
+            foreach (var (b, res) in results)
+            {
+                if (!page.Blocks.Contains(b)) continue;
+                if (!res.Opened || res.IsAllSilent || (b.EndMs > 0 && res.SilenceMs >= b.EndMs))
+                {
+                    skipped++;
+                    continue;
+                }
+                if (b.StartMs != res.SilenceMs)
+                    updates.Add((b, res.SilenceMs));
+            }
+
+            if (updates.Count > 0)
+            {
+                _history.ChangeStartMs(page, updates);
+                MarkDirty();
+                if (CurrentPage == page) RefreshBlocks();
+            }
+
+            if (results.Count == 1)
+            {
+                var (b, res) = results[0];
+                if (!res.Opened)
+                    SetStatus($"«{b.Name}»: {res.Error ?? "не удалось проанализировать"}");
+                else if (res.IsAllSilent)
+                    SetStatus($"«{b.Name}»: весь файл тише −45 dBFS");
+                else if (b.EndMs > 0 && res.SilenceMs >= b.EndMs)
+                    SetStatus($"«{b.Name}»: тишина {res.SilenceMs} мс ≥ конца ({b.EndMs} мс)");
+                else if (res.SilenceMs > 0)
+                    SetStatus($"«{b.Name}»: начало {res.SilenceMs} мс (Ctrl+Z вернёт)");
+                else
+                    SetStatus($"«{b.Name}»: тишины в начале нет");
+            }
+            else
+            {
+                SetStatus($"Убрана тишина: обновлено {updates.Count} из {blocks.Count}"
+                    + (skipped > 0 ? $", пропущено {skipped}" : "")
+                    + (updates.Count > 0 ? " (Ctrl+Z вернёт)" : ""));
+            }
+        }
+        finally
+        {
+            _trimmingSilence = false;
+        }
     }
 
     private bool OpenInRehearsal(SoundBlock block)

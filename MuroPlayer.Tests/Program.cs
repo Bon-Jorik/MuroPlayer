@@ -209,7 +209,7 @@ internal static class Program
 
         Test("MultiStream: Loop mode, independent players, HardStopAll disposes", () =>
         {
-            var loop = new MultiStream(StreamKind.Loop);
+            var loop = new MultiStream(StreamKind.Loop) { DefaultFadeInMs = 200, DefaultFadeOutMs = 400 };
             var b1 = new SoundBlock { Name = "Pad", Volume = 0.8 };
             var b2 = new SoundBlock { Name = "Rain", Volume = 1.2 };
             var p1 = new FakePlayable();
@@ -221,12 +221,29 @@ internal static class Program
             Assert(p1.Loop && p2.Loop, "Loop flag must be true for Loop stream");
             Assert(Math.Abs(p1.Gain - 0.8f) < 1e-4 && Math.Abs(p2.Gain - 1.2f) < 1e-4, "Block gains mismatch");
 
-            loop.TogglePause(b1, withFade: false);
-            Assert(p1.IsPaused && p2.IsPlaying, "Only b1 should be paused");
+            // Пауза с фейдом одного блока (Shift/Ctrl+ПКМ по блоку) не трогает остальные
+            loop.TogglePause(b1, withFade: true);
+            Assert(p1.IsPausing && p1.LastFadeOutMs == 400 && p2.IsPlaying && !p2.IsPausing,
+                "Fade-pause on b1 should fade only b1");
+            // Повторный TogglePause во время затухания на паузу возвращает воспроизведение с fade-in
+            loop.TogglePause(b1, withFade: true);
+            Assert(p1.IsPlaying && !p1.IsPausing && p1.LastFadeInMs == 200,
+                "Interrupting fade-pause on b1 should resume with fade-in");
 
-            // Stop(block) останавливает с фейдом только указанный блок (Shift+ПКМ / Ctrl+ПКМ)
-            loop.Stop(b2);
-            Assert(p2.IsFadingOut && !p1.IsFadingOut, "Stop(b2) should only fade out b2");
+            // Завершаем паузу b1 и убеждаемся, что повторный TogglePause снимает её с фейдом
+            loop.TogglePause(b1, withFade: true);
+            p1.CompleteFade();
+            Assert(p1.IsPaused && p2.IsPlaying, "Only b1 should be paused after fade completes");
+            loop.TogglePause(b1, withFade: true);
+            Assert(p1.IsPlaying && !p1.IsPaused && p1.LastFadeInMs == 200, "Resuming paused b1 should use fade-in");
+
+            // Stop(null) (Shift/Ctrl+ПКМ по пустоте) останавливает и играющий (с фейдом), и стоящий на паузе блок
+            loop.TogglePause(b1, withFade: false);
+            Assert(p1.IsPaused && p2.IsPlaying, "Setup: b1 paused, b2 playing");
+            loop.Stop(null);
+            Assert(!p1.IsPaused && !p1.IsBusy && p2.IsFadingOut, "Stop(null) should hard-stop paused b1 and fade-out playing b2");
+            loop.Update();
+            Assert(loop.Count == 1 && p1.Disposed && !p2.Disposed, "Paused b1 should be cleaned up on Update after Stop(null)");
 
             loop.HardStopAll();
             Assert(loop.Count == 0, "Expected 0 items after HardStopAll");
@@ -663,6 +680,50 @@ internal static class Program
 
             stream.SetNormalization(false, -14.0);
             Assert(Math.Abs(player.Gain - 1.0f) < 1e-3f, "Live norm OFF should restore manual gain 1.0");
+
+            // Повторный PrepareCurrentPage / SoundCache.Prepare (закрытие настроек, возврат на страницу)
+            // не должен сбрасывать нормализованный Gain у уже играющего блока.
+            var outDev = AudioEngine.GetOutputDevices().FirstOrDefault(d => d.Index > 0);
+            if (outDev != null)
+            {
+                string tmpWav = Path.Combine(Path.GetTempPath(), "MuroPlayer_NormCache_" + Guid.NewGuid().ToString("N") + ".wav");
+                AudioEngine.Startup(100, 10, 0);
+                try
+                {
+                    File.WriteAllBytes(tmpWav, UiSounds.SynthesizeWav(UiSoundKind.Save));
+                    using var cache = new SoundCache();
+                    cache.SetDevice(outDev.Index);
+                    var loudBlock = new SoundBlock { Name = "Loud", FilePath = tmpWav, Volume = 1.0, LoudnessLufs = -6.0, PeakLevel = 0.9 };
+                    var fp = cache.Get(loudBlock, out string? err);
+                    Assert(fp != null && err == null, $"SoundCache.Get failed: {err}");
+
+                    var liveMain = new MainStream();
+                    liveMain.SetVolume(0f); // беззвучно для автотеста
+                    liveMain.SetNormalization(true, -14.0);
+                    liveMain.Play(loudBlock, fp!);
+                    float expectedGain = fp!.Gain;
+                    Assert(expectedGain < 0.5f, $"Expected normalized attenuation (<0.5) for -6 LUFS track, got {expectedGain}");
+
+                    // Имитируем закрытие окна «Настройки» (ApplyAudioSettings -> PrepareCurrentPage -> _cache.Prepare)
+                    liveMain.SetNormalization(true, -14.0);
+                    cache.Prepare(new[] { loudBlock });
+                    Assert(Math.Abs(fp.Gain - expectedGain) < 1e-5f,
+                        $"SoundCache.Prepare must not overwrite normalized Gain (expected {expectedGain}, got {fp.Gain})");
+
+                    // Изменение громкости блока + RefreshGains сохраняет множитель нормализации
+                    loudBlock.Volume = 0.5;
+                    liveMain.RefreshGains();
+                    Assert(Math.Abs(fp.Gain - expectedGain * 0.5f) < 1e-4f,
+                        $"RefreshGains should combine block.Volume and normalization (expected {expectedGain * 0.5f}, got {fp.Gain})");
+
+                    liveMain.HardStopAll();
+                }
+                finally
+                {
+                    AudioEngine.Shutdown();
+                    try { File.Delete(tmpWav); } catch { }
+                }
+            }
         });
 
         Test("MapZone: Undo/Redo (add, edit, Shift-move with blocks, delete) & .muro round-trip", () =>
@@ -778,6 +839,98 @@ internal static class Program
             Assert(!UpdateChecker.IsNewerVersion("1.2.0", "v1.2.0"), "same version should not be newer");
             Assert(!UpdateChecker.IsNewerVersion("1.3.0", "1.2.9"), "older version should not be newer");
             Assert(!UpdateChecker.IsNewerVersion("1.2.0", "not-a-version"), "invalid version should return false");
+        });
+
+        Test("LoudnessAnalyzer: FindLeadingSilenceMs & DetectLeadingSilence (PCM + WAV)", () =>
+        {
+            const int sr = 48000;
+            const int ch = 2;
+
+            // 1. 250 мс тишины + синус -> 240 мс (с отступом 10 мс)
+            var buf1 = new float[sr * ch]; // 1 с
+            for (int f = sr / 4; f < sr / 2; f++)
+            {
+                float s = 0.5f * MathF.Sin(2f * MathF.PI * 1000f * f / sr);
+                buf1[f * 2] = s;
+                buf1[f * 2 + 1] = s;
+            }
+            int? ms1 = LoudnessAnalyzer.FindLeadingSilenceMs(buf1, ch, sr);
+            Assert(ms1 == 240, $"Expected 240 ms leading silence, got {ms1}");
+
+            // 2. Звук только в правом канале начиная со 100 мс -> 90 мс
+            var buf2 = new float[sr / 2 * ch];
+            buf2[(sr / 10) * 2 + 1] = 0.25f;
+            int? ms2 = LoudnessAnalyzer.FindLeadingSilenceMs(buf2, ch, sr);
+            Assert(ms2 == 90, $"Expected 90 ms for right-channel onset, got {ms2}");
+
+            // 3. Звук на 5 мс (< pre-roll 10 мс) -> зажимается до 0 мс
+            var buf3 = new float[sr / 10 * ch];
+            buf3[(int)(sr * 0.005) * 2] = 0.25f;
+            int? ms3 = LoudnessAnalyzer.FindLeadingSilenceMs(buf3, ch, sr);
+            Assert(ms3 == 0, $"Expected 0 ms when onset < pre-roll, got {ms3}");
+
+            // 4. Тихий шум ниже -50 dBFS -> null
+            float quietAmp = MathF.Pow(10f, -52f / 20f);
+            var buf4 = new float[sr / 4 * ch];
+            Array.Fill(buf4, quietAmp);
+            int? ms4 = LoudnessAnalyzer.FindLeadingSilenceMs(buf4, ch, sr);
+            Assert(ms4 == null, $"Expected null for noise below threshold, got {ms4}");
+
+            // 5. Реальный временный WAV: 300 мс тишины + 100 мс синуса (0.5) через BASS decode
+            string tmpWav = Path.Combine(Path.GetTempPath(), "MuroPlayer_Silence_" + Guid.NewGuid().ToString("N") + ".wav");
+            AudioEngine.Startup(100, 10, 0);
+            try
+            {
+                int silenceFrames = sr * 300 / 1000;
+                int toneFrames = sr * 100 / 1000;
+                int totalFrames = silenceFrames + toneFrames;
+                int dataBytes = totalFrames * sizeof(short);
+                using (var fs = File.Create(tmpWav))
+                using (var bw = new BinaryWriter(fs))
+                {
+                    bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+                    bw.Write(36 + dataBytes);
+                    bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
+                    bw.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
+                    bw.Write(16);
+                    bw.Write((short)1); // PCM
+                    bw.Write((short)1); // mono
+                    bw.Write(sr);
+                    bw.Write(sr * sizeof(short));
+                    bw.Write((short)sizeof(short));
+                    bw.Write((short)16);
+                    bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+                    bw.Write(dataBytes);
+                    for (int i = 0; i < silenceFrames; i++) bw.Write((short)0);
+                    for (int i = 0; i < toneFrames; i++)
+                    {
+                        short sample = (short)(0.5 * 32767 * Math.Sin(2.0 * Math.PI * 1000.0 * i / sr));
+                        bw.Write(sample);
+                    }
+                }
+
+                var res = LoudnessAnalyzer.DetectLeadingSilence(tmpWav);
+                Assert(res.Opened && !res.IsAllSilent && Math.Abs(res.SilenceMs - 290) <= 5,
+                    $"Unexpected WAV leading silence result: Opened={res.Opened}, AllSilent={res.IsAllSilent}, SilenceMs={res.SilenceMs}, Error={res.Error}");
+            }
+            finally
+            {
+                AudioEngine.Shutdown();
+                try { File.Delete(tmpWav); } catch { }
+            }
+
+            // 6. Атомарный Undo/Redo для EditHistory.ChangeStartMs и сброс кэша громкости
+            var histPage = new SoundPage { Name = "TrimPage" };
+            var tb1 = new SoundBlock { Name = "A", StartMs = 0, LoudnessLufs = -14.0, PeakLevel = 0.8 };
+            var tb2 = new SoundBlock { Name = "B", StartMs = 50, LoudnessLufs = -12.0, PeakLevel = 0.9 };
+            histPage.Blocks.Add(tb1);
+            histPage.Blocks.Add(tb2);
+            var trimHist = new EditHistory();
+            trimHist.ChangeStartMs(histPage, new[] { (tb1, 240), (tb2, 180) });
+            Assert(tb1.StartMs == 240 && tb2.StartMs == 180, "ChangeStartMs should update both blocks");
+            Assert(tb1.LoudnessLufs == null && tb2.LoudnessLufs == null, "ChangeStartMs should invalidate loudness");
+            Assert(trimHist.Undo(histPage) && tb1.StartMs == 0 && tb2.StartMs == 50, "Undo ChangeStartMs should restore original StartMs");
+            Assert(trimHist.Redo(histPage) && tb1.StartMs == 240 && tb2.StartMs == 180, "Redo ChangeStartMs should reapply StartMs");
         });
 
         Console.WriteLine();

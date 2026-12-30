@@ -11,6 +11,9 @@ public readonly record struct LoudnessInfo(double Lufs, double Peak);
 /// <summary>Результат глубокой проверки одного аудиофайла/отрезка через decode-поток BASS.</summary>
 public readonly record struct AudioInspectResult(bool Opened, int BassErrorCode, double LengthSeconds, LoudnessInfo? Loudness);
 
+/// <summary>Результат поиска тишины в начале аудиофайла.</summary>
+public readonly record struct LeadingSilenceResult(bool Opened, int SilenceMs, bool IsAllSilent, string? Error);
+
 /// <summary>
 /// Оффлайн-анализатор громкости (K-взвешенный LUFS по ITU-R BS.1770-4 + пик с защитой от клиппинга).
 /// Работает на виртуальном decode-устройстве BASS (device 0), не мешая воспроизведению.
@@ -20,6 +23,8 @@ public static class LoudnessAnalyzer
     public const double MinTargetLufs = -20.0;
     public const double MaxTargetLufs = -8.0;
     public const double DefaultTargetLufs = -14.0;
+    public const double DefaultSilenceThresholdDbfs = -45.0;
+    public const int DefaultSilencePreRollMs = 10;
 
     // Потолок пика -1 dBFS (~0.891) гарантирует отсутствие цифрового клиппинга.
     private const double PeakCeiling = 0.8912509381337456;
@@ -123,6 +128,101 @@ public static class LoudnessAnalyzer
             }
 
             return new AudioInspectResult(true, 0, lengthSec, token.IsCancellationRequested ? null : meter.Finish());
+        }
+        finally
+        {
+            Bass.BASS_StreamFree(stream);
+        }
+    }
+
+    /// <summary>
+    /// Ищет длительность тишины в начале PCM-буфера (в мс) с учётом защитного отступа до атаки.
+    /// Возвращает null, если весь буфер ниже порога тишины.
+    /// </summary>
+    public static int? FindLeadingSilenceMs(
+        ReadOnlySpan<float> interleaved,
+        int channels,
+        int sampleRate,
+        double thresholdDbfs = DefaultSilenceThresholdDbfs,
+        int preRollMs = DefaultSilencePreRollMs)
+    {
+        if (channels < 1 || sampleRate < 1 || interleaved.Length < channels) return null;
+        float threshold = (float)Math.Pow(10.0, thresholdDbfs / 20.0);
+        int frames = interleaved.Length / channels;
+        for (int f = 0; f < frames; f++)
+        {
+            int baseIdx = f * channels;
+            for (int c = 0; c < channels; c++)
+            {
+                if (MathF.Abs(interleaved[baseIdx + c]) >= threshold)
+                {
+                    int rawMs = (int)Math.Round(f * 1000.0 / sampleRate);
+                    return Math.Max(0, rawMs - Math.Max(0, preRollMs));
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Потоково декодирует начало файла через BASS device 0 и возвращает длительность начальной тишины (в мс)
+    /// с защитным отступом preRollMs до первой атаки. Останавливается сразу на первом слышимом звуке.
+    /// </summary>
+    public static LeadingSilenceResult DetectLeadingSilence(
+        string path,
+        double thresholdDbfs = DefaultSilenceThresholdDbfs,
+        int preRollMs = DefaultSilencePreRollMs,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new LeadingSilenceResult(false, 0, false, "Файл не найден.");
+        if (!AudioEngine.EnsureDecodeDevice())
+            return new LeadingSilenceResult(false, 0, false, "Звуковая система не запущена.");
+
+        uint flags = Bass.UNICODE | Bass.SAMPLE_FLOAT | Bass.STREAM_DECODE;
+        uint stream = Bass.BASS_StreamCreateFile(false, path, 0, 0, flags);
+        if (stream == 0)
+            return new LeadingSilenceResult(false, 0, false, $"Не удалось открыть файл: {Bass.ErrorText(Bass.BASS_ErrorGetCode())}.");
+
+        try
+        {
+            if (!Bass.BASS_ChannelGetInfo(stream, out var info) || info.freq < 1 || info.chans < 1)
+                return new LeadingSilenceResult(false, 0, false, "Не удалось прочитать параметры аудиопотока.");
+
+            int channels = (int)info.chans;
+            int sampleRate = (int)info.freq;
+            float threshold = (float)Math.Pow(10.0, thresholdDbfs / 20.0);
+            float[] buffer = new float[16384];
+            uint byteCap = (uint)(buffer.Length * sizeof(float));
+            long scannedFrames = 0;
+
+            while (!token.IsCancellationRequested)
+            {
+                uint got = Bass.BASS_ChannelGetData(stream, buffer, byteCap);
+                if (got == uint.MaxValue || got == 0) break;
+
+                int floats = (int)(got / sizeof(float));
+                int frames = floats / channels;
+                for (int f = 0; f < frames; f++)
+                {
+                    int baseIdx = f * channels;
+                    for (int c = 0; c < channels; c++)
+                    {
+                        if (MathF.Abs(buffer[baseIdx + c]) >= threshold)
+                        {
+                            int rawMs = (int)Math.Round((scannedFrames + f) * 1000.0 / sampleRate);
+                            int trimmedMs = Math.Max(0, rawMs - Math.Max(0, preRollMs));
+                            return new LeadingSilenceResult(true, trimmedMs, false, null);
+                        }
+                    }
+                }
+                scannedFrames += frames;
+            }
+
+            if (token.IsCancellationRequested)
+                return new LeadingSilenceResult(false, 0, false, null);
+
+            return new LeadingSilenceResult(true, 0, true, null);
         }
         finally
         {

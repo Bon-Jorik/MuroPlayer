@@ -892,6 +892,9 @@ public partial class MainWindow : Window
         Map.SetBlocks(page?.Blocks, page?.ViewX ?? 0, page?.ViewY ?? 0, page?.Zoom ?? 1.0, page?.Zones);
         UpdateMapFrame();
         PrepareCurrentPage();
+        _main.RefreshGains();
+        _extra.RefreshGains();
+        _loop.RefreshGains();
     }
 
     // =====================================================================
@@ -1020,10 +1023,22 @@ public partial class MainWindow : Window
     private void OnMapRightPressed(SoundBlock? block)
     {
         if (_editMode) return;
-        if (StreamFor(Keyboard.Modifiers) is { } stream)
+        var mods = Keyboard.Modifiers;
+        var stream = StreamFor(mods);
+        if (mods != ModifierKeys.None && stream == null) return;
+
+        if (stream != null)
         {
-            // Shift+ПКМ и Ctrl+ПКМ останавливают блок (или весь поток при клике мимо) с фейдом.
-            stream.Stop(block);
+            if (block == null)
+            {
+                // Shift+ПКМ и Ctrl+ПКМ по пустому месту останавливают соответствующий поток с фейдом.
+                stream.Stop(null);
+            }
+            else
+            {
+                // Shift+ПКМ и Ctrl+ПКМ по блоку ставят на паузу / продолжают этот блок с фейдом потока.
+                stream.TogglePause(block, withFade: true);
+            }
             return;
         }
         if (block == null)
@@ -1032,9 +1047,9 @@ public partial class MainWindow : Window
             _main.Stop();
             return;
         }
-        // Обычный ПКМ по играющему/на паузе блоку основного потока — мгновенная пауза/продолжение.
+        // ПКМ по играющему/на паузе блоку основного потока — пауза/продолжение с фейдом.
         if (block.Id != _main.CurrentBlock?.Id) return;
-        _main.TogglePause(withFade: false);
+        _main.TogglePause(withFade: true);
     }
 
     private void OnMapGeometryChanged(IReadOnlyList<(SoundBlock Block, BlockRect Old)> changed)
